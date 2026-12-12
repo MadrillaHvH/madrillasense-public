@@ -1,0 +1,103 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="lua_loadstring_guard.cpp" />
+    <ClCompile Include="config_scripts.cpp" />
+    <ClCompile Include="ui_tabs.cpp" />
+    <ClCompile Include="ui_texture.cpp" />
+    <ClCompile Include="ui_listbox.cpp" />
+    <ClCompile Include="ui_children.cpp" />
+    <ClCompile Include="renderer_blur.cpp" />
+    <ClCompile Include="fontawesome.cpp" />
+    <ClCompile Include="menu_anim.cpp" />
+    <ClCompile Include="glove_tint.cpp" />
+    <ClCompile Include="inventory.cpp" />
+    <ClCompile Include="rage_hooks.cpp" />
+    <ClCompile Include="rage_engine.cpp" />
+    <ClCompile Include="rage_aimbot.cpp" />
+    <ClCompile Include="debug_server.cpp" />
+    <ClCompile Include="skin_models.cpp" />
+    <ClCompile Include="feature_binds.cpp" />
+    <ClCompile Include="player_preview.cpp" />
+    <ClCompile Include="grenade_camera.cpp" />
+    <ClCompile Include="hang_watch.cpp" />
+    <ClCompile Include="security_patches.cpp" />
+    <ClCompile Include="voice_message.cpp" />
+    <ClCompile Include="crash_report.cpp" />
+    <ClCompile Include="entity_icon.cpp" />
+    <ClCompile Include="cheat_revealer.cpp" />
+    <ClCompile Include="persist.cpp" />
+    <ClCompile Include="jit_lib.cpp" />
+    <ClCompile Include="config_files.cpp" />
+    <ClCompile Include="esp_dpi.cpp" />
+    <ClCompile Include="esp_styles.cpp" />
+    <ClCompile Include="chams_extra.cpp" />
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="skeet.cpp" />
+    <ClCompile Include="saver.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Binary\ctx.h" />
+    <ClInclude Include="Binary\imports.h" />
+    <ClInclude Include="Binary\initializer.h" />
+    <ClInclude Include="Binary\mem_int3.h" />
+    <ClInclude Include="Binary\menu.h" />
+    <ClInclude Include="Binary\menu_fonts.h" />
+    <ClInclude Include="Binary\pattern.h" />
+    <ClInclude Include="framework.h" />
+    <ClInclude Include="Json\json.hpp" />
+    <ClInclude Include="lua_loadstring_guard.hpp" />
+    <ClInclude Include="rage_hooks.hpp" />
+    <ClInclude Include="rage_sdk.hpp" />
+    <ClInclude Include="rage_engine.hpp" />
+    <ClInclude Include="rage_aimbot.hpp" />
+    <ClInclude Include="debug_server.hpp" />
+    <ClInclude Include="config_scripts.hpp" />
+    <ClInclude Include="ui_tabs.hpp" />
+    <ClInclude Include="fontawesome.hpp" />
+    <ClInclude Include="menu_anim.hpp" />
+    <ClInclude Include="glove_tint.hpp" />
+    <ClInclude Include="inventory.hpp" />
+    <ClInclude Include="skin_models.hpp" />
+    <ClInclude Include="feature_binds.hpp" />
+    <ClInclude Include="player_preview.hpp" />
+    <ClInclude Include="grenade_camera.hpp" />
+    <ClInclude Include="hang_watch.hpp" />
+    <ClInclude Include="security_patches.hpp" />
+    <ClInclude Include="shared_esp.hpp" />
+    <ClInclude Include="voice_message.hpp" />
+    <ClInclude Include="crash_report.hpp" />
+    <ClInclude Include="entity_icon.hpp" />
+    <ClInclude Include="cheat_revealer.hpp" />
+    <ClInclude Include="persist.hpp" />
+    <ClInclude Include="jit_lib.hpp" />
+    <ClInclude Include="config_files.hpp" />
+    <ClInclude Include="esp_dpi.hpp" />
+    <ClInclude Include="esp_styles.hpp" />
+    <ClInclude Include="chams_extra.hpp" />
+    <ClInclude Include="renderer_blur.hpp" />
+    <ClInclude Include="ui_children.hpp" />
+    <ClInclude Include="ui_listbox.hpp" />
+    <ClInclude Include="ui_texture.hpp" />
+    <ClInclude Include="MinHook\MinHook.h" />
+    <ClInclude Include="ntstructs.h" />
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="resource.h" />
+    <ClInclude Include="skCrypter.h" />
+    <ClInclude Include="skeet.h" />
+    <ClInclude Include="SkeetSDK\skeetsdk.h" />
+    <ClInclude Include="VM\recompilation.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="skeet.rc" />
+    <ResourceCompile Include="fontawesome.rc" />
+    <ResourceCompile Include="revealer_icons.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Binary\exports.json" />
+    <None Include="Binary\skeet.bin" />
+    <None Include="fontawesome_icons.inc" />
+    <None Include="VM\bytecode.json" />
+  </ItemGroup>
+</Project>

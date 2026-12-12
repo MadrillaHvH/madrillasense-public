@@ -1,0 +1,2266 @@
+# Notes moved out of the C++ source
+
+These comments were in the code until the 2026-12-12 style cleanup. They keep the reverse-engineering facts, offsets and reasons that
+`docs/coding_style.md` keeps out of the source. Each note names the line of code it was written on or above.
+
+## `skeet/pch.h`
+
+- `#ifndef PCH_H`: pch.h: This is a precompiled header file. Files listed below are compiled only once, improving build performance for future builds. This also affects IntelliSense performance, including code completion and many code browsing features. However, files listed here are ALL re-compiled if any one of them is updated between builds. Do not add files here that you will be updating frequently as this negates the performance advantage.
+- `#ifdef DLOG`: #define DLOG 1
+- `#endif`: DLOG
+- `#endif`: PCH_H
+
+## `skeet\chams_extra.cpp`
+
+- `namespace skeetsdk::ChamsExtra`: Hook points: docs/skeet_visuals_re.md "Chams hook points (extra materials)". Materials: the community build's prepare_material (docs/community_build_port.md "8. Chams materials"), as VMT files the game loads.
+- `enum PASS`: lua/chams_extra.lua's rows (keep in sync)
+- `struct Definition_t { const char* name; const char* vmt; };`: name, VMT (nullptr: a game material, used as it is)
+- `"\"UnlitGeneric\" { \"$basetexture\" \"vgui/white\" \"$wireframe\" \"1\" \"$nocull\" \"1\" }",`: Wireframe: flat lines in the row colour, its alpha honoured (an additive glow version washed out to white)
+- `"", "", "", "", "",`: crystal .. glass: game materials
+- `"\"UnlitGeneric\" { \"$basetexture\" \"models/inventory_items/dogtags/dogtags_lightray\" \"$additive\" \"1\" "`: Scanline: the dogtags lightray texture, not its material, whose GetTeamNumber proxy needs an entity (the menu preview has none: CMergedMDL::Draw crashed) and overwrites $color. TextureScroll needs none; it scrolls like the community build's per-frame $basetexturetransform (scale 2, 0.55 / s).
+- `"models/inventory_items/cologne_prediction/cologne_prediction_glass", nullptr ,`: scanline: own VMT above
+- `void* materials[PASS_COUNT][MATERIAL_COUNT]{};`: one instance per pass: material vars are read when the (queued) render thread draws, so passes sharing an IMaterial would all get the last pass's tint
+- `constexpr std::uintptr_t UPDATE_MATERIAL_ADDRESS = 0x433C6694u;`: chams_update_material: IMaterial* __thiscall(chams, slot), retn 4. Prologue: push ebp; mov ebp, esp; and esp, -8; sub esp, 198h (12 bytes, no relative operands).
+- `constexpr std::uintptr_t HISTORY_ADDRESS = 0x434066D9u;`: History (shadow) pass: mov ecx, [esi+678h] (esi = chams object, ecx = the material, 0 = none)
+- `template <class Fn> Fn Virtual(void* object, std::size_t index) noexcept { return (*reinterpret_cast<Fn**>(obj`: IMaterialSystem 84 FindMaterial; IMaterial 11 FindVar, 29 SetMaterialVarFlag; IMaterialVar 4 SetIntValue, 3 SetFloatValue, 11 SetVecValue(x, y, z)
+- `const char* gameDirectory = Virtual<const char*(__thiscall*)(void*)>(engine, 36)(engine);`: written next to the game's materials, so FindMaterial loads it like any VMT; a game material through a patch VMT, so each pass gets its own copy of it too
+- `char hash[16];`: the content's hash in the name: the game keeps a loaded material by name until it exits, so a changed VMT under the old name would not be read again after a DLL reload
+- `if (material != nullptr && Virtual<bool(__thiscall*)(void*)>(material, 42)(material)) material = nullptr;`: FindMaterial gives the error material for a missing one; IsErrorMaterial = IMaterial 42
+- `setFlag(material, 0x80, true);`: $additive
+- `setFlag(material, 0x2000, true);`: $nocull
+- `void* Prepare(const Choice_t& choice, int pass) noexcept`: The pass's material, its tint (the community build's second colour) and animation applied.
+- `default: break;`: solid: the row colour (skeet's modulation) only
+- `if (GAME_MATERIALS[choice.material] != nullptr)`: ponytail: Fishnet's scrolling is not animated (a patch VMT can't add a TextureScroll proxy to it)
+- `static auto* studioRender = static_cast<std::uint8_t*>(Interface("studiorender.dll", "VStudioRender026"));`: their look is mostly their own textures / reflections, which the colour modulation skeet set for the row does not reach: the row colour (IStudioRender +0x240 float[3], set before this call) goes into $color2, the material colour into the reflections
+- `case 0x434069F2u: case 0x433E6998u:`: visible pass / models owned by a player
+- `default: return -1;`: incl. the Lua material-name getters, which compare against skeet's own materials
+- `constexpr int SKEET_TYPES = 7, SKEET_STAND_IN = 6;`: skeet's material type combos (slot+0x30 = its config node, value at node+0x10: 0 Default .. 6 Original) get our materials appended as values 7.. (NativeChamsExtend). skeet's own code never sees those values: the hook shows it `skeet_stand_in` for the call and returns ours.
+- `constexpr int SKEET_TYPES = 7, SKEET_STAND_IN = 6;`: 6 Original: no material built, returns 0
+- `void* Resolve(void* chams, void* slot, int pass) noexcept`: The material skeet ends up drawing `slot` with for `pass` (-1: unknown caller): skeet's own, or ours.
+- `if (pass >= 0 && choices[pass].material >= 0)`: the Lua per-pass override (rows with no combo of their own)
+- `Choice_t choice;`: tint: the row's material colour (slot+0x34 node, RGBA bytes at +0x10)
+- `void __cdecl History(std::uint8_t* regs) noexcept`: regs = esp after pushad (esi +4, ecx +0x18)
+- `auto* trampoline = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE`: trampoline: the 12 prologue bytes, then back into the function
+- `entry[0] = 0xE9;`: relative to where it is written, not to this buffer
+- `int __cdecl NativeChamsExtend(void* luaState) noexcept`: skeetsdk.chams_extend(ref): appends our materials to the 8 material type combos of VISUALS > Colored models (ref = any item of that group). Combobox: value pointer +0x5C, items {wchar* begin, end, cap, pad, int Index} (20 bytes) at +0x7C/+0x80/+0x84. Runs once per combo (skipped when it no longer has skeet's 7 items). The new item array is ours and the old one is left allocated: nothing frees a built-in combo's items before unload.
+- `(*reinterpret_cast<void(__thiscall***)(void*)>(combo))[7](combo);`: OnValueSet (vtable 7, 0x433ADEE6): reselects by value, so a config loaded before our items shows its name
+
+## `skeet\chams_extra.hpp`
+
+- `bool Install() noexcept;`: Extra chams materials from the community skeet build, picked per pass (lua/chams_extra.lua): skeet's chams_update_material is hooked and, for a pass with an extra material set, returns ours instead of the slot's. skeet still sets the pass's colour / alpha and $ignorez, so the rows keep their colours and behind-wall logic. Patches code inside the CRC range, so Install() runs before extra(). Lua: skeetsdk.chams_material(pass, material, r, g, b, a): pass = Pass in chams_extra.cpp, material 0 = skeet's own, else Material + 1; r, g, b, a = the material's tint (the community build's second colour).
+- `int __cdecl NativeChamsExtend(void* luaState) noexcept;`: skeetsdk.chams_extend(ref of any VISUALS > Colored models item): adds our materials to skeet's own material dropdowns (values 7..), tinted with the row's material colour.
+- `void* PreviewMaterial(bool hidden) noexcept;`: The material the enemy "Player" row draws with now (hidden: its behind-wall pass), as skeet's chams hook returns it, our extra materials included; nullptr before Install. For player_preview.cpp.
+
+## `skeet\cheat_revealer.cpp`
+
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `bool AppendName(std::wstring& out, std::string_view name)`: Lower-case letters and digits, as the icon file names are.
+- `int __cdecl NativeIcon(void* luaState) noexcept`: skeetsdk._revealer_icon(set, cheat) -> the embedded PNG (RV_<SET>_<CHEAT> in revealer_icons.rc), or nil
+- `const HRSRC found = FindResourceW(module, resource.c_str(), MAKEINTRESOURCEW(10));`: RT_RCDATA
+- `constexpr char CLIENT_WRAPPER_SOURCE[] = R"LUA(`: Cheat_revealer.lua without its workshop libraries: gamesense/uilib becomes ui.*, gamesense/color a small { r, g, b, a } table, gamesense/http and the icon download the embedded icons, and its panorama code entity.set_icon. The detectors (detector_table) and the voice handler are the script's, unchanged. Two literals because MSVC caps one at 16 KB.
+- `void InstallRevealer(void* luaState) noexcept`: Runs on every load until it has run once in this Lua state (client / ui / entity may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag. The chunk marks itself as soon as it starts making controls, so a chunk that failed halfway is not run again into duplicate controls.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "_revealer_icon");`: Runs on every load and the GC is off, so do not allocate the closure again every time.
+
+## `skeet\cheat_revealer.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Cheat_revealer.lua, built in: tells which cheat other players use from the voice packets their cheats send (shared ESP and the like), and shows it as an ESP flag, as an icon on the scoreboard and in the player list. VISUALS > Player ESP:  "Cheat revealer", its display options (Scoreboard icon, Flag) and icon set (Multicolored, Unicolored, Nado & Ryha, Alternative NL icon) PLAYERS > Adjustments: "Cheat: ..." for the player selected in the player list Scripts get what the script gave them: the "cheat_detected" event ({ player, cheat_id, cheat_long, cheat_color }) and require("gamesense/cheat_revealer") with get_cheat(player), has_data(player) and clear_data(player). cheat_color is { r, g, b, a } with an unpack() method instead of a gamesense/color object. Detections are remembered by SteamID in skeetsdk.persist("cheat_revealer"), so they survive script reloads, rejoins and map changes (not a game restart); clear_data forgets them. The detection is the script's, unchanged. The icons are embedded into skeet.dll (revealer_icons.rc) instead of being downloaded, and are shown with entity.set_icon (entity_icon.hpp), so no workshop library is needed. It is a script of its own in every Lua state, installed by the first load after `client`, `ui`, `entity`, `renderer` and skeetsdk.set_icon exist, and by lua_guard::KeepStateAlive when no script is loaded, so it always runs. Adds the internal skeetsdk._revealer_icon. Meant to be called for every script load (the Lua guard does), after entity_icon::RegisterLuaApi; idempotent and cheap.
+
+## `skeet\config_files.cpp`
+
+- `constexpr std::uintptr_t STORE_PATH_ADDRESS = 0x434798CCu;`: UNICODE_STRING: the store's NT path
+- `constexpr std::uintptr_t CONFIG_TAB_VTABLE_ADDRESS = 0x4346F6DCu;`: The Config tab (see config_scripts) and its list reload, which the Save button runs after saving.
+- `constexpr std::uintptr_t REFRESH_LIST_ADDRESS = 0x4335C747u;`: __thiscall(config tab)
+- `constexpr std::array<std::uint8_t, 7> REFRESH_LIST_PROLOGUE{ 0x83, 0xEC, 0x44, 0x53, 0x55, 0x33, 0xC0 };`: sub esp, 44h / push ebx / push ebp / xor eax, eax
+- `struct NtString_t`: UNICODE_STRING
+- `using Configs = std::map<std::string, Config_t>;`: name (UTF-8) -> config
+- `struct FileNameLess_t`: NTFS file names ignore case
+- `std::wstring store;`: DOS path of the store
+- `std::wstring folder;`: ...\skeet\configs
+- `FileNames mirrored;`: files this wrote
+- `Stamp_t StampOf(const std::wstring& path) noexcept`: --- files ---------------------------------------------------------------------------------------
+- `bool WriteWholeFile(const std::wstring& path, std::string_view bytes)`: Through a temporary file, so a reader never sees half a file.
+- `std::wstring FileNameOf(const std::string& name, bool escapeUpper = false)`: A config name as a file name: characters Windows does not allow (and % itself, a trailing dot or space, and the first letter of a device name such as CON) become %XX. escape_upper: A-Z too, for names that differ from another config's only in case (one file on NTFS otherwise).
+- `std::map<std::string, std::wstring> FileNamesOf(const Configs& configs)`: Each config's file. ponytail: only ASCII case is escaped; names differing only in non-ASCII case (e.g. Cyrillic) still share a file (%XX holds one byte).
+- `bool ParseStore(std::string_view bytes, Configs& configs)`: --- the store -------------------------------------------------------------------------------------
+- `Snapshot SnapshotOf(const std::wstring& folder)`: --- the folder ------------------------------------------------------------------------------------
+- `std::map<std::string, std::uint8_t> ReadKeys(const std::wstring& folder)`: keys.txt: "<key slot>\t<name>" per line, for configs with a key.
+- `void WriteFolder(const Configs& configs)`: Writes the store's configs as files. Removes only the files of configs this wrote before and the store no longer has, never a file someone put there.
+- `if (const std::wstring plain = FileNameOf(name); plain != file && !written.contains(plain))`: moved to its escaped name: the plain file is the old shared one (or the copy just loaded from it)
+- `std::wstring StorePath()`: The store's DOS path, once the cheat has set it up ("\??\c:\...\csgo\cfg\<id>.cfg").
+- `const std::wstring backup = state.store + L".skeetsdk-backup";`: The store as it was before any of this, once.
+- `Configs fromStore;`: Both ways at the start: configs saved while this was not running are in the store only, configs copied in meanwhile in the folder only. The folder wins when both have a name.
+- `std::map<std::wstring, int, FileNameLess_t> storePlain;`: Names in the store that differ only in case shared one file before FileNamesOf: that file holds just one of them, so the store wins for those. ponytail: also skips an outside edit of their (escaped) files made while the game was closed.
+- `const Stamp_t storeNow = StampOf(state.store);`: The cheat saved or deleted a config.
+- `if (!bytes.has_value() || !ParseStore(*bytes, configs)) return;`: being written, or damaged
+- `if (state.notification == INVALID_HANDLE_VALUE || WaitForSingleObject(state.notification, 0) != WAIT_OBJECT_0)`: Someone changed the folder.
+- `if (snapshot == state.folderSnapshot) return;`: our own writes
+
+## `skeet\config_files.hpp`
+
+- `void Tick() noexcept;`: Configs as files: Counter-Strike Global Offensive\skeet\configs\<name>.cfg, one file per config holding that config's data as the cheat saves it (it starts with the config signature 0xDEC00D60), so a config can be copied, shared or deleted like any file. The cheat keeps every config in one store file (its path is the UNICODE_STRING at 0x434798CC, for example csgo\cfg\6626462449.cfg): 0xAF, then for each config a string field (0x01, u32 length, bytes) with the name (UTF-8), one with the data and a byte field (0x03, byte) with its key slot (0x1B = none). It reads the store again for every load, and rewrites it whole on every save or delete. Nothing in the cheat is patched; the store and the folder are kept the same: - the cheat saved or deleted a config (the store's size or write time changed): the files follow, and a file is only deleted when it was there for a config the store had; - a file in the folder was added, changed, renamed or deleted: the store is rebuilt from the folder and the Config tab's list is reloaded (0x4335C747, what the Save button runs after saving); - first run: an empty folder gets the store's configs; otherwise the folder wins. Characters a file name cannot have are written as %XX. Key slots other than "none" are kept in keys.txt. Files that do not start with the signature are left out of the store. Call it every frame on the game's thread (renderer_blur does, right before paint_ui).
+
+## `skeet\config_scripts.cpp`
+
+- `namespace skeetsdk::ConfigScripts`: A config is a blob: {signature, version, key} followed by units {u16 size, u16 type, u32 hash, data}. The game finds a unit by hash and gives up at the first unit whose type is 8, so a unit of our own goes at the very end of the blob where nothing else ever looks. Save button: the serializer is hooked for the duration of the button handler and appends a unit with the names of the loaded scripts. Load button: _LoadConfig is hooked for the duration of the button handler and reads that unit back. Before the original applies any values, scripts the config does not list are unloaded and the ones it lists are loaded, through the same routines the Load/Unload script buttons use. The values are only applied to controls that exist at that moment (loading a script does not restore its saved values), so the scripts have to be loaded first or they would come up with default values. Only the buttons are hooked into, not config.load(): a script calling config.load() must not unload itself while it is still running.
+- `constexpr std::uintptr_t SAVE_HANDLER_ADDRESS = 0x433B5919u;`: Config tab handlers and config routines in the mapped image (verified in the IDB).
+- `constexpr std::uintptr_t SAVE_HANDLER_ADDRESS = 0x433B5919u;`: Save button, __thiscall(tab, arg)
+- `constexpr std::uintptr_t LOAD_HANDLER_ADDRESS = 0x43383015u;`: Load button, __thiscall(tab, arg)
+- `constexpr std::uintptr_t SERIALIZER_ADDRESS = 0x433D0EB1u;`: __fastcall(defaults, std::vector<u8>*)
+- `constexpr std::uintptr_t LOAD_CONFIG_ADDRESS = 0x433ED806u;`: __fastcall(menu, data, size)
+- `constexpr std::uintptr_t LOAD_LUA_ADDRESS = 0x43419B27u;`: Script routines the Load/Unload script buttons are made of.
+- `constexpr std::uintptr_t LOAD_LUA_ADDRESS = 0x43419B27u;`: __thiscall(const wchar_t* name) -> bool
+- `constexpr std::uintptr_t UNLOAD_LUA_ADDRESS = 0x433DF341u;`: __thiscall(const wchar_t* name) -> bool
+- `constexpr std::uintptr_t IS_LUA_LOADED_ADDRESS = 0x43347065u;`: __thiscall(name vector*) -> bool
+- `constexpr std::uintptr_t UPDATE_LUA_INFO_ADDRESS = 0x433F1A21u;`: __thiscall(config tab)
+- `constexpr std::uintptr_t LUA_SLOT_ADDRESS = 0x433CBCBBu;`: __cdecl() -> {lua_State*, ...}* or null
+- `constexpr std::uintptr_t RESIZE_VECTOR_ADDRESS = 0x433E1218u;`: __thiscall(std::vector<u8>*, new size)
+- `constexpr std::uintptr_t FIND_UNIT_ADDRESS = 0x43367569u;`: Only for the diagnostics below.
+- `constexpr std::uintptr_t FIND_UNIT_ADDRESS = 0x43367569u;`: __fastcall(blob, size, node) -> unit*
+- `constexpr std::uintptr_t LUA_RECORDS_ADDRESS = 0x43479760u;`: {begin, end} of the script controls (28 bytes each)
+- `constexpr std::uintptr_t VALUE_OFFSET_TABLE_ADDRESS = 0x43472DCCu;`: node value offset per type, 0xFF = none
+- `constexpr std::uintptr_t NAME_TO_UTF8_ADDRESS = 0x433FAB07u;`: __thiscall(&object->Name, char[128], 64)
+- `constexpr std::uint16_t UNIT_TYPE_ARRAY = 6;`: LARRAY
+- `constexpr std::size_t TAB_SCRIPTS_BEGIN = 0x98;`: Config tab: scripts are 0x20-byte entries {u64 time, int on_startup, std::wstring-like name vector at +0xC} in the tab's chunk vector; the listbox shows them, and an item's index (low 31 bits = script index) has its top bit set while the script is loaded.
+- `constexpr bool KEEP_STARTUP_SCRIPTS = true;`: Scripts marked "load on startup" are meant to be always on, so a config that does not list them does not unload them.
+- `constexpr bool REAPPLY_AFTER_SCRIPT_CHANGES = false;`: After scripts were loaded or unloaded, apply the config once more (Config_Load twice). Off: with the scripts loaded first, one pass already sets every control (checked with the diagnostics: the second pass changed nothing). Costs a second round of pre/post_config_load events when on.
+- `constexpr bool DIAGNOSTICS = false;`: Prints what the Load button does to the script controls to the console, step by step: every control that differs from the saved config, shared names, and a re-check 1.5 s and 6 s later. Very chatty with big scripts, so off.
+- `struct Vector_t`: MSVC std::vector layout, allocated by the game's own allocator
+- `struct Session_t`: The menu, and with it every button handler, runs on a single thread.
+- `struct ScriptTable_t`: --- scripts of the config tab ---------------------------------------------------------
+- `while (length > 0 && first[length - 1] == L'\0') --length;`: vector may include the terminator
+- `void LoadScript(void* tab, std::size_t index, std::uint8_t* entry) noexcept`: Same steps as the Load script button handler.
+- `void UnloadScript(void* tab, std::size_t index, std::uint8_t* entry) noexcept`: Same steps as the Unload script button handler.
+- `bool ApplyScripts(void* tab, const std::vector<std::wstring>& wanted)`: Returns whether any script was loaded or unloaded.
+- `for (std::size_t index = 0;; ++index)`: The tables are fetched again every step: loading or unloading must never be able to leave us holding a stale pointer.
+- `bool BuildPayload(void* tab, std::vector<std::uint8_t>& payload)`: --- the unit ---------------------------------------------------------------------------- payload: u8 format, u16 count, count * { u16 length, utf-8 name }
+- `std::optional<std::vector<std::wstring>> FindScriptsUnit(const std::uint8_t* blob, std::size_t size)`: Walks the units like the game does (size + 8 per unit) but does not stop at type 8.
+- `if (!BuildPayload(tab, payload)) return;`: too long to fit a unit: save without the list
+- `std::uint8_t* out = blob->first + oldSize;`: the vector may have moved
+- `struct ControlInfo_t`: --- diagnostics ---------------------------------------------------------------------------
+- `void ControlName(const std::uint8_t* record, wchar_t (&out)[56]) noexcept`: Name of a control, read from its widget (the game decrypts names to UTF-16). Only for the thread that owns the menu.
+- `std::vector<ControlInfo_t> CollectControls(const std::uint8_t* blob, std::size_t size, bool withNames)`: Every live script control with its current value and what `blob` has saved for it.
+- `if (!IsReadable(record, LUA_RECORD_SIZE) || record[24] != 0) continue;`: removed
+- `void ReportScriptValues(const char* when, const std::uint8_t* blob, std::size_t size, bool withNames) noexcept`: Summary plus the controls whose value is not what the blob saved, the ones the blob has nothing for, and the ones that share a name (the game identifies a control by the hash of its name and type only, so two scripts with a control of the same name read the same saved value).
+- `struct DelayedCheck_t`: Looks again a while after the Load button returned, from another thread, on a copy of the blob. Reads only. Shows whether something changed the values after the config was applied.
+- `unsigned __fastcall SaveHandlerHook(void* tab, void*, int argument) noexcept`: --- hooks -------------------------------------------------------------------------------
+- `ScopedSlot_t scope(session.loadingTab, nullptr);`: Scripts first, values second: the original only applies values to controls that exist right now. Cleared while the scripts run so a script that calls config.load() cannot start another round.
+- `if (scriptsChanged && REAPPLY_AFTER_SCRIPT_CHANGES)`: Loading a script rebuilds the whole Lua state; applying the config a second time is what pressing Load twice does by hand, so values of freshly loaded scripts cannot be missed whatever the rebuild leaves behind.
+- `void WriteJump(std::uint8_t* source, const void* destination) noexcept`: --- installation --------------------------------------------------------------------------
+- `template <typename Fn, std::size_t N>`: The copied prologue must hold whole position-independent instructions only.
+- `original = reinterpret_cast<Fn>(trampoline);`: ready before the jump goes live
+- `bool HelpersAreValid() noexcept`: Routines we only call: make sure they are what the IDB says before anything is patched.
+- `constexpr std::uintptr_t CONFIG_TAB_VTABLE_ADDRESS = 0x4346F6DCu;`: The Config tab's vtable (its destructor stores it, then frees the script vector at +0x98) and its slot 13, what selecting the tab runs: the script list refresh (0x4336D863: lists the files again, rebuilds the listbox with the loaded flags) and then update_lua_info.
+- `constexpr std::uintptr_t MENU_POINTER_ADDRESS = 0x43476924u;`: holds the CMenu* (see ui_tabs)
+- `static HANDLE notification = [] {`: A script file appearing, going or being renamed in the game folder, where the scripts are listed from.
+
+## `skeet\config_scripts.hpp`
+
+- `bool Install() noexcept;`: Saves the list of loaded Lua scripts inside every config saved with the Save button and restores it when that config is loaded with the Load button. Configs saved before this was installed carry no list and leave the loaded scripts alone. Install() must run BEFORE skeet_t::extra(): the hooks patch code inside 0x4331E000..0x43423B12, the range whose CRC extra() -> recompile() bakes into the VM. Patching after that makes the cheat's integrity check fail and the menu never shows up.
+- `void RefreshScriptListOnChange() noexcept;`: The Config tab lists the script files only when it is selected, so a script added, deleted or renamed showed up only after switching to another tab and back. This watches the game folder and, when a file name changed there, runs what selecting the tab runs. Patches nothing; call it every frame on the game's thread (renderer_blur does, right before paint_ui).
+
+## `skeet\crash_report.cpp`
+
+- `std::wstring Where(std::uintptr_t address) noexcept`: module+offset, cheat+offset, or alloc(base)+offset for memory that is not an image.
+- `const auto stackTop = static_cast<std::uintptr_t>(__readfsdword(4));`: Code addresses on the stack (return addresses, mostly), up to the top of this thread's stack.
+
+## `skeet\crash_report.hpp`
+
+- `std::wstring Describe(const _EXCEPTION_POINTERS* exception) noexcept;`: What the access-violation box shows below its first line, for finding crashes in code that is not in any module (JIT code, trampolines, allocations): the fault, the memory region EIP is in and who allocated it, the registers, the bytes around EIP and the code addresses on the stack as module+offset. Reads memory only after VirtualQuery says it is readable, and returns an empty string when it is entered again from inside itself.
+
+## `skeet\cs2_glove_bake.hpp`
+
+- `#include <algorithm>`: A CS2 glove kit's albedo (and embossed normal) with its pattern at any placement: the runtime half of tools/port_cs2_gloves.py's apply_pattern / bake_normal. CS2 rolls a glove's pattern offset and rotation from its paint seed (the kit's vcompmat), so the port bakes everything the pattern does not touch once (<kit>_cs2raw/corr/nrm.png) and this applies the pattern where the menu puts it. No game dependencies (tools build a test of it against the Python bake).
+- `double sx = 1, sy = 1, cx = 0.5, cy = 0.5;`: g_vPatternTexCoordScale / Center
+- `bool paint = false, respects = false;`: F_PATTERN_PAINT, g_fPatternPaintRespectsTintMask
+- `double emboss = 0;`: g_fPatternEmboss
+- `double color[8][4] = {};`: per tint id: sRGB r g b, strength
+- `bool pattern[8] = {};`: g_bIdNPattern
+- `struct Inputs_t`: BGRA images, 4 bytes per pixel. raw/corr/normal: size x size; pattern: pattern_w x pattern_h.
+- `const std::uint8_t* raw = nullptr;`: raw textile (sRGB), A = textile tint mask
+- `const std::uint8_t* corr = nullptr;`: colour-corrected textile (sRGB), A = (tint id - 1) * 32 + 16
+- `const std::uint8_t* pattern = nullptr;`: the CS2 pattern (sRGB), A = coverage / emboss height
+- `const std::uint8_t* normal = nullptr;`: normal before the emboss (CS:GO frame, 0..1), or null
+- `inline void Recolour(const double a[3], const double tint[3], double t, double out[3])`: csgo_customglove's hue-preserving recolour of textile `a` toward `tint` by strength `t` (all linear).
+- `inline void Bake(const Inputs_t& in, const Params_t& p, double offsetX, double offsetY, double rotation,`: offset_x/y, rotation (degrees): the pattern placement (g_vPatternTexCoordOffset, g_fPatternTexCoordRotation). albedo: size x size BGRA; normal: the same with the pattern's emboss when in.normal (else left empty).
+- `constexpr double SLOPE = 24.0, ROOT_HALF = 0.70710678118654752;`: The emboss (bake_normal): the pattern's alpha as a height field, its texel slope (central differences, one-sided at the edges) bent into the normal by emboss x cover, in CS2's frame, which is CS:GO's turned 45 degrees. Added to the stored (normalized) normal, then renormalized.
+- `const double dx = -hx * SLOPE * w, dy = -hy * SLOPE * w;`: CS2 frame
+
+## `skeet\debug_server.cpp`
+
+- `std::string ReadMemory(std::uintptr_t address, std::size_t size)`: ---- the operations, shared by the curl endpoints and the MCP tools; "err: ..." on failure ----
+- `if (!WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), bytes.data(), bytes.size(), &wr`: ponytail: written from this thread, not the game thread; fine for flags / config values, not for structures mid-update
+- `std::mutex luaLock;`: ---- script debugger: lua_exec hands a chunk to lua\madrilla_debug.lua, which runs it from its paint_ui callback (skeet's normal Lua context: running Lua from this thread would race the game) and replies with the result ----
+- `unsigned luaGen = 0, luaPolledGen = 0;`: a late reply to a timed-out chunk must not answer the next one
+- `std::string ConsoleLog(std::size_t lines, const std::string& filter)`: Last `lines` lines of csgo\madrilla_console.log (madrilla_debug.lua turns con_logfile on), optionally only the ones containing `filter`.
+- `std::fseek(file, 0, SEEK_END);`: ponytail: reads the last 1 MB only; enough for recent errors, raise it if a filter needs older lines
+- `const bool migi = line.find("[MIGI]") != std::string::npos || line.rfind("Error Vertex File for '", 0) == 0;`: MIGI noise: its "[MIGI] ..." prints and the vertex checksum spam of its replaced models (hundreds of thousands of lines). con_filter doesn't reach con_logfile, so drop them here.
+- `std::mutex jobLock;`: ---- game-thread jobs: run inside the next rage tick, so multi-field reads come from one consistent tick ----
+- `std::string Param(const std::string& query, const char* key)`: ---- curl: GET /read?a=&n=, /write?a=&h=, /mod?m=, /ws, /status ----
+- `json Tool(const char* name, const char* description, json properties, json required)`: ---- MCP (streamable HTTP, JSON responses only, no SSE): POST /mcp ----
+- `std::string HandleMcp(const std::string& body)`: JSON-RPC body in, response body out ("" for a notification: answered with 202).
+- `if (!request.contains("id")) return {};`: notifications/initialized and friends
+- `json& result = response["result"];`: Explicit keys: the initializer-list form compiled to a stale key pointer ("ze" instead of "protocolVersion") on MSVC 14.44, which made Claude Code reject the handshake.
+- `bool ReceiveRequest(SOCKET client, std::string& head, std::string& body)`: ---- HTTP ---- Whole request: headers, then Content-Length bytes of body.
+- `bool FromBrowser(const std::string& head)`: A web page can reach loopback too (a plain GET needs no CORS approval, DNS rebinding gets past same-origin). Browsers always send Sec-Fetch-Site or Origin, and a rebound name shows up in Host; curl and Claude Code's MCP client send neither.
+- `const DWORD timeoutMs = 5000;`: a client that connects and sends nothing must not block the server
+- `try`: a throw here would end the game process: bad requests just get dropped
+- `const std::size_t space = head.find(' ');`: "METHOD /path?query HTTP/1.1"
+- `else if (path == "/mcp") Reply(client, "405 Method Not Allowed", "text/plain", "");`: no SSE stream
+- `local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);`: never 0.0.0.0: this hands out game memory
+- `namespace`: Lua C API in the mapped cheat image (same addresses glove_tint / ui_tabs use).
+- `if (!luaWaiting || luaPolledGen != luaGen) return 0;`: lua_exec already timed out
+
+## `skeet\debug_server.hpp`
+
+- `namespace skeetsdk::DebugServer`: Live-debug HTTP server on 127.0.0.1:27100 (dev builds), driven with curl: /read?a=0x43467224&n=16   hex bytes (ReadProcessMemory, so a bad address answers "err", no crash) /write?a=0x43467224&h=01  write hex bytes /mod?m=client.dll         module base /ws                       last rage tick: ws pointer, ragebot object, cmd number, then the ws bytes /status                   rage_status() line MCP only: lua_exec (via lua\madrilla_debug.lua), console_log, model_packs. The same operations as MCP tools (streamable HTTP, POST /mcp), registered in Claude Code as "madrillasense-mcp". Localhost only, one request per connection, no auth: anything on this PC can read / write game memory. Browser requests (Origin / Sec-Fetch-Site, or a Host other than 127.0.0.1 / localhost) get 403.
+- `inline constexpr bool ENABLED = true;`: flip to false for release builds
+- `void OnRageTick(const void* ws, std::size_t wsSize, const void* object, int cmdNumber) noexcept;`: Game thread, every rage tick (rage_hooks.cpp): snapshot what /ws returns.
+- `int __cdecl NativeDebugPoll(void* luaState) noexcept;`: Script debugger, polled by lua\madrilla_debug.lua every frame: skeetsdk.debug_poll() -> the chunk lua_exec is waiting to run, or nil skeetsdk.debug_reply(text) hands lua_exec its result
+
+## `skeet\dllmain.cpp`
+
+- `static void Trace(const char* step, int ok = -1)`: ponytail: diagnostic init tracer. std::cout goes nowhere in a non-DLOG Release build, so route one line per init step to %TEMP%\madrillasense_protect.log (the file that reliably writes). The last [init] line after a relaunch is the step that hung/crashed; a step logged "FAILED" ran but its Install() returned false.
+- `skeetsdk::HangWatch::Start();`: logs freezes and access violations to madrilla_hang.log
+- `skeetsdk::SecurityPatches::Apply();`: engine/datacache/vaudio_celt RCE fixes, before any connect
+- `Trace("config_scripts", skeetsdk::ConfigScripts::Install());`: These patch code inside the range the cheat CRC-checks (0x4331E000, size 0x105B12). extra() -> recompile() bakes the CRC of that range into the VM, so patch before it runs.
+
+## `skeet\entity_icon.cpp`
+
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `const TValue* Argument(void* luaState, int index) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `std::uint32_t Crc32(const std::uint8_t* data, std::size_t size, std::uint32_t crc = 0) noexcept`: --- PNG -------------------------------------------------------------------------------------
+- `std::string EncodePng(std::string_view rgba, int width, int height)`: RGBA (what renderer.load_rgba takes) as a PNG: no filter, zlib with stored (uncompressed) blocks.
+- `header.append("\x08\x06\x00\x00\x00", 5);`: 8 bits, RGBA, deflate, no filter, no interlace
+- `std::wstring IconDirectory()`: --- files -----------------------------------------------------------------------------------
+- `std::wstring IconDirectory()`: csgo\materials\panorama\images\icons\skeetsdk next to csgo.exe, made if missing; empty on failure.
+- `int __cdecl NativeWrite(void* luaState) noexcept`: skeetsdk._icon_write(bytes, extension) -> panorama image path, or nil and a message. The name is the hash of the bytes, so panorama's image cache never shows an older picture under the same path.
+- `int __cdecl NativePng(void* luaState) noexcept`: skeetsdk._icon_png(rgba, width, height) -> PNG bytes, or nil and a message
+- `constexpr char CLIENT_WRAPPER_SOURCE[] = R"LUA(`: renderer.load_* wrappers, set_icon and the scoreboard code. The panorama part is the icon render of Cheat_revealer.lua (its rank-column slot layout and row lookup), plus remove and apply-now.
+- `void InstallClientWrapper(void* luaState) noexcept`: Runs on every load until it has worked once in this Lua state (entity / renderer / panorama may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "_icon_write");`: Runs on every load and the GC is off, so do not allocate the closures again every time.
+
+## `skeet\entity_icon.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Scoreboard icons for players, drawn by panorama in the rank column (the icon render of Cheat_revealer.lua): entity.set_icon(player, texture_id)  ->  true Shows the texture (an id from renderer.load_png / load_jpg / load_svg / load_rgba) next to the player's row on the scoreboard, in place of the rank icon. A string is taken as a panorama image path instead ("file://{images}/...", or a URL). entity.set_icon(player)  or  entity.set_icon(player, nil) Removes it, and the rank icon comes back. skeetsdk.set_icon(player, texture_id)  ->  true, or nil and a message The same without raising. Panorama shows images from files, not the cheat's textures, so renderer.load_* are wrapped to remember what each texture was made from, and the first set_icon with it writes that to csgo/materials/panorama/images/icons/skeetsdk/<hash of the bytes>.<png|jpg|svg> (load_rgba is encoded as PNG). Only textures loaded after the wrapper was installed (before the first script runs) can be used. Icons stay until removed, the local player joins another server, another player takes the entity index, or the scripts are reloaded. Adds entity.set_icon / skeetsdk.set_icon (and the internal skeetsdk._icon_write / _icon_png) the first time a script loads after `entity`, `renderer` and `panorama` exist. Meant to be called for every script load (the Lua guard does); idempotent and cheap.
+
+## `skeet\esp_dpi.cpp`
+
+- `constexpr std::uintptr_t DPI_SCALE_ADDRESS = 0x4346D490u;`: float: the scale everything reads
+- `constexpr std::uintptr_t RENDERER_POINTER_ADDRESS = 0x4347690Cu;`: Before the loop the frame also stores round(scale * 350) in a local and hands the features a pointer to it (lea edx, [esp+10h] in the loop; paint_ui gets the same local as [esp+8] after it): the indicator cursor, not a size.
+- `constexpr std::uintptr_t RENDERER_POINTER_ADDRESS = 0x4347690Cu;`: Text is sized when the overlay is replayed on the render thread, by the backend's scale (renderer+8, float at +0x100; vtable 0x43472A80 slot 32 sets it). The frame records commands into [renderer+0x64]: a u32 header (type << 27 | offset of the next command) and the data, from 0x433AB0FA(renderer, type, size). The replay (0x4338ACAE) walks [renderer+0x5C] and calls handlers[type](renderer + 4, data) from the 18-entry table at 0x4346D690. Two commands of type 0 with a magic in their data bracket the ESP's commands; the wrapper put in the table's slot 0 sets the backend's scale for them on the render thread, and hands every real type 0 command to the original handler.
+- `constexpr std::uintptr_t RECORD_COMMAND_ADDRESS = 0x433AB0FAu;`: __fastcall(renderer, type, size) -> data
+- `constexpr std::uintptr_t BRACKET_COMMAND_ORIGINAL = 0x433F0C5Du;`: what the table's slot 0 holds
+- `float scale;`: > 0: begin, the ESP scale; 0: end
+- `constexpr std::array<std::uint8_t, 8> RECORD_COMMAND_PROLOGUE{ 0x53, 0x8B, 0x59, 0x64, 0x55, 0x56, 0x57, 0x8B `: push ebx / mov ebx, [ecx+64h] / push ebp / push esi / push edi
+- `constexpr std::uintptr_t LOOP_BEGIN_ADDRESS = 0x433AD5FCu;`: The cheat's frame (0x433AD576): the in-game features loop begins at 0x433AD5FC with mov esi, [0x43475A9C]; every path after it reaches 0x433AD626, movss xmm0, [0x43470514].
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `std::atomic<float> espScale{ 1.0f };`: 0: same as the menu. Set from Lua, read on the game's thread in the frame.
+- `bool swapped = false;`: What BeginEsp replaced, for EndEsp.
+- `bool bracketReady = false;`: --- render thread: the replay ----------------------------------------------------------------------
+- `bool bracketReady = false;`: the wrapper is in the table
+- `struct Stats_t`: Counters for skeetsdk._esp_dpi_stats(): where the in-game drawing really is, and whether the replay sees the brackets.
+- `std::atomic<std::uint32_t> loops{ 0 };`: times the loop began with a scale
+- `std::atomic<std::uint32_t> insideBytes{ 0 };`: commands recorded inside the loop, last frame
+- `std::atomic<std::uint32_t> frameBytes{ 0 };`: all commands recorded up to after the loop, last frame
+- `std::atomic<float> replayScale{ 0.0f };`: what the last begin set
+- `std::atomic<float> replayPrevious{ 0.0f };`: what it replaced
+- `constexpr int FONT_COUNT = 7;`: The backend's fonts (the scaled-font rebuild 0x433C95CE, which runs when the wanted scale at +0x100 is not the one the fonts were built for, at +0x104): 7 descriptors at backend + i*0x18 ({face, ..., base pixel size at +0x10, parameter at +0x14}); fonts made by create_font(face, trunc(base * scale + 0.5), parameter) into the 12-byte slots {font, texture, ...} of the scaled set at +0x15C, holding the SRW lock at +0xA8 exclusively; refresh(backend, slot) uploads a font's glyphs whose font says so (font method +0x10). The game thread holds that lock shared for the whole recording (renderer slots 1 and 2, 0x4339E8D9 / 0x434183E4) and measures text with the same fonts meanwhile. Text picks its set with 0x434172EC: +0x108 (unscaled) when +0x104 is 1.0 or the text asks for it (flag 0x100), else +0x15C. So the ESP's text gets fonts of its own: made here at the ESP scale, swapped into +0x15C with +0x104 set to the ESP scale for the ESP's commands, and swapped back after them.
+- `constexpr std::uintptr_t CREATE_FONT_ADDRESS = 0x4334E194u;`: __fastcall(face, size, parameter) -> font
+- `constexpr std::uintptr_t REFRESH_FONT_ADDRESS = 0x4334A887u;`: __fastcall(backend, slot)
+- `constexpr std::array<std::uint8_t, 3> CREATE_FONT_PROLOGUE{ 0x55, 0x8B, 0xEC };`: push ebp / mov ebp, esp
+- `bool fontsUsable = false;`: create_font and refresh are what they should be
+- `bool textWrapperReady = false;`: slot 10 of the handler table has TextHandler
+- `FontSet espFonts{};`: render thread only
+- `bool BuildEspFonts(std::uint8_t* backend, float scale) noexcept`: The cheat's own steps for its scaled set, at the ESP scale; the caller holds the lock. On failure the old set stays (the cheat ends the process when create_font fails; here the ESP just keeps the menu's fonts).
+- `constexpr int TEXT_COMMAND_TYPE = 10;`: Glyphs are not made when text is drawn: the text recorder (0x433E4A54) has 0x43342F16 add every character to the font the text will use (font method +4, down the slot's fallback chain at +8), on the game thread, into the set +0x104 picks then, the menu's. So the ESP's fonts would have none: the wrapper in slot 10 of the handler table does the same for each ESP text command, with the ESP's fonts in place, before drawing it.
+- `constexpr std::uintptr_t CACHE_GLYPHS_ADDRESS = 0x43342F16u;`: __thiscall(renderer + 4, span, flags)
+- `constexpr std::array<std::uint8_t, 6> CACHE_GLYPHS_PROLOGUE{ 0x8B, 0x49, 0x04, 0x85, 0xC9, 0x74 };`: mov ecx, [ecx+4] / test ecx, ecx / jz
+- `bool replayFontsSwapped = false;`: between a begin and an end command, the ESP's fonts in place
+- `void __fastcall TextHandler(void* object, const void* data) noexcept`: A text command's data: x, y, color, flags (+0xC), ..., length (u16 at +0x14), the UTF-16 text (+0x16).
+- `constexpr std::uintptr_t FONT_SET_ADDRESS = 0x434172ECu;`: The ESP also measures its text while recording (the name's height puts it above the box) and caches its glyphs then, with the set 0x434172EC picks (its only callers are the slot lookup 0x4332AF73 and 0x43342F16). Its first instruction jumps to FontSetStub, which hands the game thread the ESP's set while it records the ESP. The game thread holds the backend's lock shared meanwhile, and the ESP's fonts only change under it exclusively, so they stay put.
+- `constexpr std::array<std::uint8_t, 8> FONT_SET_CODE{ 0xF7, 0x44, 0x24, 0x04, 0x00, 0x01, 0x00, 0x00 };`: test dword ptr [esp+4], 100h
+- `std::atomic<DWORD> recordingEspThread{ 0 };`: the game thread between BeginEsp and EndEsp
+- `void* __cdecl SelectFontSet(std::uint8_t* backend, std::uint32_t flags) noexcept`: 0: pick as the cheat does.
+- `return nullptr;`: not built yet: the first replay at this scale builds them
+- `push 0x434172F4`: font_set_resume_address
+- `constexpr std::uintptr_t FONT_SLOT_ADDRESS = 0x4336C370u;`: Font metrics skip 0x434172EC: the secondary vtable (0x4346F46C) slots 34 and 35 (0x4334113A, a font's line height, which puts the ESP's name above the box, and 0x4332917E) take slot i of the set +0x104 picks from 0x4336C370, and slot 33 (0x4335BCB2) returns +0x104 itself. 0x4336C370's first instruction jumps to FontSlotStub, and slot 33 gets FontScaleStub, so they also see the ESP's set while it is recorded.
+- `constexpr std::uintptr_t FONT_SLOT_ADDRESS = 0x4336C370u;`: __thiscall(backend, index) -> slot
+- `constexpr std::array<std::uint8_t, 8> FONT_SLOT_CODE{ 0xF3, 0x0F, 0x10, 0x81, 0x04, 0x01, 0x00, 0x00 };`: movss xmm0, [ecx+104h]
+- `push 0x4336C378`: font_slot_address + 8
+- `bool __cdecl SelectedFontScale(float* scale) noexcept`: The scale of the fonts SelectFontSet hands out, or false.
+- `__declspec(naked) void FontScaleStub()`: The original: mov eax, [ecx+4] / movss xmm0, [eax+104h] / ret.
+- `bool replayScaled = false;`: between a begin and an end command, holding the backend's lock
+- `auto* backend = *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(object) + 4);`: object is renderer + 4; the backend is [object + 4] (what vtable slot 32 writes through).
+- `replayLock = reinterpret_cast<SRWLOCK*>(backend + FONT_LOCK_OFFSET);`: Like the cheat's own rebuild: exclusively, so the game thread (which picks fonts by +0x104 and measures text with them) never sees a set being swapped, nor menu text the ESP's fonts. Held until the end command, which the recording always puts after a begin. Never waited for: this is the render thread, and the game thread can hold the lock while it waits for the render thread (queued material system), which froze the game for good. When the lock is taken this frame's ESP keeps the menu's fonts, and its end command finds nothing to undo.
+- `replayLock = nullptr;`: our own command: consumed, never handed to the cheat's handler
+- `builtScale = 1.0f;`: text takes the unscaled set at +0x108
+- `bool RecordBracket(float scale) noexcept`: --- game thread: the recording ---------------------------------------------------------------------
+- `swappedFrameScale = frameScale;`: Sizes are worked out while recording, from the global... The frame's round(scale * 350) local is not a size: it is the indicator cursor (rows from the bottom, advanced by every indicator through the pointer the features get), so it is left alone; swapping and restoring it put script indicators on top of DT.
+- `bracketOpen = RecordBracket(scale);`: ...text when replaying, so that goes through the command stream (changing the backend's scale here raced the render thread and made the menu flicker).
+- `__declspec(naked) void LoopBeginStub()`: Called in place of the two instructions: keep every register, hand over the frame's scale local, then do what the instruction did. At 0x433AD5FC the local is [esp+0Ch] (the frame pushed ecx for it, then edi, esi and ebp), so [esp+10h] past the return address and [esp+34h] past pushad and pushfd; at 0x433AD626 it is [esp+8] again on every path (ebx and ebp are popped), so [esp+30h] here.
+- `template <std::size_t N>`: E8 (call) or E9 (jmp) to the stub, the rest of the instruction nops.
+- `int __cdecl NativeSetEspDpi(void* luaState) noexcept`: skeetsdk._set_esp_dpi(scale): 1 to 2, or 0 for the menu's scale.
+- `int __cdecl NativeStats(void* luaState) noexcept`: skeetsdk._esp_dpi_stats() -> installed, replay wrapper in, loops, bytes inside the loop, bytes up to after it, begins replayed, ends replayed, font scale used for the ESP, the one it replaced, font functions found, scale the ESP fonts were built for, building them failed
+- `constexpr char WRAPPER_SOURCE[] = R"LUA(`: The control, under the cheat's own DPI scale. Every new Lua state makes it again, with the last choice from skeetsdk.persist (a config loaded later sets it too); its value is the native scale's only source.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `auto* handlers = reinterpret_cast<std::uintptr_t*>(COMMAND_HANDLERS_ADDRESS);`: The replay side: wrap the table's slots 0 and 10 if they hold what they should (sizes still follow the ESP scale without them, text does not).
+- `if (textWrapperReady)`: Without it the ESP's text is still drawn at the ESP scale, only measured at the menu's.
+- `GET_FIELD(luaState, -1, "_set_esp_dpi");`: Runs on every load and the GC is off, so do not allocate the closure again every time.
+
+## `skeet\esp_dpi.hpp`
+
+- `bool Install() noexcept;`: A DPI scale of its own for what the cheat draws in game (ESP and the other in-game visuals, and scripts' paint callbacks), so MISC > Settings > "DPI scale" only scales the menu and paint_ui: MISC > Settings > "ESP DPI scale": 100% (the default) to 200%, or "Same as menu" (the old behaviour). Saved in configs, and kept across script reloads. The cheat's DPI scale (0x4339F0AD) is one float at 0x4346D490, from the table at 0x434745CC. Its frame (0x433AD576) records the in-game features in one loop (over 0x43475A9C), before paint_ui and the menu, and hands each of them round(scale * 350), worked out just before the loop: sizes come from that and the global while recording. Text gets its size from its font, picked when the recording is replayed on the render thread: the drawing backend (renderer+8) keeps an unscaled set of 7 fonts (+0x108) and one built for the DPI scale (+0x15C, rebuilt by 0x433C95CE when the wanted scale at +0x100 is not the built one at +0x104). Install() makes the loop's first instruction (0x433AD5FC) and the first one after it on every path (0x433AD626) call stubs that set the global and that value to the ESP scale and put them back, and record two commands around the ESP's own: type 0 with a magic in their data. Slot 0 of the replay's handler table (0x4346D690) gets a wrapper that, for those two, swaps a set of fonts made at the ESP scale (with the cheat's create_font, 0x4334E194) into +0x15C and sets +0x104 to the ESP scale, and swaps them back after; every other type 0 command goes to the original handler. Glyphs are made while recording, in the menu's fonts, so slot 10 (text) gets a wrapper that adds an ESP text's glyphs to the ESP's fonts (0x43342F16) before drawing it. It patches code inside the CRC-checked range, so call it BEFORE skeet_t::extra(), like ui_tabs::Install.
+- `void RegisterLuaApi(void* luaState) noexcept;`: Adds the "ESP DPI scale" control (and the internal skeetsdk._set_esp_dpi) the first time a script loads after `ui` exists. Meant to be called for every script load (the Lua guard does); idempotent and cheap.
+
+## `skeet\esp_styles.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: Hook points: docs/skeet_visuals_re.md "ESP hook points (for style overrides)". Styles: docs/community_build_port.md.
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `enum SLOT`: lua/esp_styles.lua sends these in this order (keep in sync).
+- `constexpr int HEALTH_THRESHOLD = 92;`: the community build's, as skeet's (both estimate R8 damage instead)
+- `constexpr int FRAME_ENTITY = 0x10, FRAME_RENDERER = 0x1C, FRAME_ESP = 0x30, FRAME_BBOX = 0x88;`: esp_paint's per-player frame, as [esp + N] at a block start.
+- `constexpr std::uintptr_t BOX_ADDRESS = 0x4340AB75u, BOX_SKIP = 0x4340AC1Cu;`: a) box: mov ecx, [esp+94h]
+- `constexpr std::uintptr_t HEALTH_ADDRESS = 0x4340A270u, HEALTH_SKIP = 0x4340A5C4u;`: b) health bar + number: mov eax, [esp+94h]
+- `constexpr std::uintptr_t LAYOUT_ADDRESS = 0x4340A6A6u;`: after the name: by (bottom stack cursor) is stored, the right column's x is in edx (money / flags use it)
+- `constexpr std::uintptr_t AMMO_ADDRESS = 0x4340A8AEu;`: d) ammo bar, after its gates: movss xmm0, [esp+48h]. ecx = max clip, [esp+38h] clip, [esp+48h] reload fraction (1 = not reloading). Resume keeps skeet's +5 on the bottom cursor.
+- `constexpr std::uintptr_t NAME_ADDRESS = 0x4340A624u;`: c) name: mov ecx, [dword_4346A514] (engine)
+- `constexpr std::uintptr_t DISTANCE_ADDRESS = 0x4340AA10u;`: e) distance: mov ecx, [esp+44h]; lea esi, [eax+6]. eax = bottom cursor.
+- `constexpr std::uintptr_t WEAPON_CASE_WIDE_ADDRESS = 0x433F26E0u, WEAPON_CASE_NARROW_ADDRESS = 0x433F2656u;`: f) esp_draw_weapon_text's uppercase calls (cdecl _wcsupr_s / _strupr_s (buffer, size)), resolved by fix_imports, so only the call opcode is checked.
+- `constexpr std::uintptr_t FLAGS_MASK_CALL = 0x4340A7A1u, FLAGS_MASK_FUNCTION = 0x43417468u;`: Flags (docs/skeet_esp_flags_re.md): esp_paint's call to esp_player_flags_mask; its bits match the flag table's, so masking the result hides any subset. The Lua flags and $money are drawn elsewhere and stay as they are.
+- `constexpr std::uintptr_t ARROW_ADDRESS = 0x4340A166u;`: h) out-of-FOV arrow's triangle call: push [esp+78h]; mov eax, [esp+20h]
+- `constexpr std::uintptr_t BONE_ADDRESS = 0x4340ADDDu;`: i) skeleton, per line: push [esi+240h]
+- `constexpr std::uintptr_t HEALTH_OF_ADDRESS = 0x433C652Fu;`: __fastcall(ent) -> raw health
+- `constexpr std::uintptr_t TEXT_FORMAT_ADDRESS = 0x4334DBF5u;`: cdecl (R, x, y, color, flags, 0, fmt, ...)
+- `void Rect(void* r, int x, int y, int w, int h, std::uint32_t color) noexcept`: Renderer vtable slots (docs/skeet_visuals_re.md "Renderer additions"); colours ABGR.
+- `std::uint32_t HealthColor(int hp) noexcept`: skeet's health colour: red-pink (255, 50, 80) at <= 25 hp to green (120, 225, 80) at >= 75
+- `bool __cdecl DrawBox(const std::uint8_t* frame) noexcept`: true = drawn here, skip skeet's box
+- `const float opacity = std::clamp(settings[FILL_OPACITY], 1.0f, 100.0f) / 100.0f;`: solid: the box colour; gradient: its own two colours, top to bottom; alpha * opacity
+- `else for (int row = 1; row < h - 1; ++row)`: ponytail: one rect per row, no gradient primitive found
+- `const int share = std::clamp(Setting(CORNER_LENGTH), 10, 50);`: corners: each a horizontal and a vertical 1 px line, length a share of the box's width / height
+- `Rect(r, x - grow, y - grow, lw + 2 * grow, 1 + 2 * grow, c);`: horizontal then vertical piece of each corner, grown by `grow` px for the shadow behind
+- `bool __cdecl DrawHealth(const std::uint8_t* frame) noexcept`: true = drawn here, skip skeet's bar. The community build's draw_health_styled, with skeet's own colour for solid.
+- `if (Setting(ENABLED) == 0 || (style == 0 && position == 0 && number == 0)) return false;`: skeet's own
+- `const auto top = gradient ? Lerp(empty, full, hp / 100.0f) : HealthColor(hp);`: solid: skeet's colour for this hp; gradient: from the empty colour up to the colour of this hp
+- `if (position == 1)`: bottom, filling left to right
+- `else for (int col = 0; col < fill; ++col)`: ponytail: one rect per column, no gradient primitive found
+- `else`: left or right, filling bottom to top
+- `bool __cdecl DrawAmmo(std::uint8_t* regs) noexcept`: true = drawn here. The community build's draw_ammo_styled. regs = esp after pushad (ecx slot +0x18).
+- `template <class T> T& At(std::uint8_t* base, int offset) noexcept { return *reinterpret_cast<T*>(base + offset`: pushad slots: edi +0, esi +4, ebp +8, ebx +0x10, edx +0x14, ecx +0x18, eax +0x1C; the frame is 0x20 above.
+- `bool __cdecl DrawName(std::uint8_t* regs) noexcept`: true = drawn here (skeet's name skipped): the name in upper case.
+- `alignas(8) std::uint8_t info[0x400]{};`: player_info_t (0x178), name (UTF-8) at +0x10
+- `bool __cdecl DrawDistance(std::uint8_t* regs) noexcept`: true = drawn here: the distance in metres. Advances the bottom cursor like skeet (eax and [esp+3Ch]).
+- `int __cdecl WeaponCaseWide(wchar_t* text, std::size_t size) noexcept`: Weapon text case: 0 upper (skeet's), 1 as localized, 2 lower.
+- `bool __cdecl DrawArrow(std::uint8_t* regs) noexcept`: true = drawn here: the arrow as three lines instead of skeet's filled triangle.
+- `void __cdecl DrawBoneShadow(std::uint8_t* regs) noexcept`: Before each skeleton line: its black shadow 1 px down-right (skeet then draws the line).
+- `void __cdecl Layout(std::uint8_t* regs) noexcept`: regs = esp after pushad (edx slot +0x14), the frame is 0x20 above. Moves the ammo / distance / weapon stack down, or money / flags right, when the health bar is drawn below / right of the box.
+- `push 0x4340AC1C`: box_skip
+- `push 0x4340A5C4`: health_skip
+- `bool PatchCallSite(std::uintptr_t address, const void* function) noexcept`: Points an existing `call rel32` at our function (same cdecl signature).
+- `namespace`: Glow styles (lua/esp_extras.lua, skeetsdk.glow_style). skeet's esp_glow_update 0x43385D9A registers player glow through the game's RegisterGlowObject every frame the colour / alpha differ or +0x28 is 0, which resets style, full bloom and stencil (docs/skeet_visuals_re.md "Glow object writes"). So the style goes on in its epilogue 0x433861EB, after every write of the frame and before the game draws glow; a Lua write in paint lost that race (flicker).
+- `int glowStyle = 0;`: 0 Default, 1 Rim glow 3D, 2 Edge highlight, 3 pulse, 4 Full bloom
+- `int bloomOccluded = 1, bloomUnoccluded = 0, bloomStencil = 0;`: full bloom flags (1,0,0 checked in game; tunable from Lua)
+- `float visibleColor[4]{};`: glow colour of the players in visible_players (NativeGlowVisible)
+- `std::uint32_t visiblePlayers[2]{};`: bit (index - 1) % 32 of word (index - 1) / 32
+- `constexpr std::uintptr_t GLOW_MANAGER_POINTER = 0x43467460u;`: [+0] objects (0x38 each), [+0xC] count
+- `static const std::uint8_t* const healthRef =`: mov eax, [player + stencil ref] of the game's red health square (docs/glow_health_re.md)
+- `const auto get = (*reinterpret_cast<void*(__thiscall***)(void*, int)>(entityList))[3];`: GetClientEntity
+- `float* color = reinterpret_cast<float*>(o + 8);`: rgb, alpha at [3]
+- `if (entity == nullptr || color[3] <= 0.f || !(o[0x28] == 1 || o[0x2A] == 1)) continue;`: skeet's player glow: occluded on, visible alpha (or our full bloom from an earlier frame)
+- `const auto bit = static_cast<unsigned>(player - players) - 1;`: skeet writes its own colour back next frame (glow_set: the colour differs), so hidden needs no undo
+- `for (int c = 0; c < 3; ++c) color[c] *= color[3];`: the game treats glow alpha as a cutoff on the bloom: fold it into the colour, so the slider dims the whole bloom instead of moving it around the body
+- `if (healthRef != nullptr)`: The game fills the missing health of a wounded glowing player with a red square cut to the body by stencil. Full bloom skips that mask and the ref stays 0, so the whole square showed. Give it a ref nothing writes; a normal glow gets a fresh one from the game every frame.
+- `o[0x29] = glowStyle != 0;`: the styles draw the visible part too; Default only through walls
+- `namespace`: Hit sound (lua/esp_extras.lua, skeetsdk.hit_sound_mute): while a custom sound is picked, skeet's own ISurface::PlaySound in hitmarker_on_player_hurt is skipped and Lua plays ours (with volume). skeet's "Hit marker sound" checkbox and its attacker / enemy checks still gate this point, so Lua only has to play when that checkbox is on (docs/skeet_visuals_re.md "Hit marker sound").
+- `constexpr std::uintptr_t HIT_SOUND_ADDRESS = 0x4337F294u;`: push [esi+3Ch]; call [eax+148h]
+- `int __cdecl NativeHitSoundMute(void* luaState) noexcept`: skeetsdk.hit_sound_mute(1 | 0)
+- `int __cdecl NativeEspFlagMask(void* luaState) noexcept`: skeetsdk.esp_flag_mask(mask): which of skeet's built-in ESP flags draw (bits as in docs/skeet_esp_flags_re.md).
+- `bool InGameFolder(const char* path) noexcept`: Any script sees skeetsdk: these natives only touch csgo.exe's folder and below (".." resolved first).
+- `int __cdecl NativeListFiles(void* luaState) noexcept`: skeetsdk.list_files(directory, extensions) -> newline-separated names in directory (made if missing) whose lower-case name ends with one of the space-separated extensions. skeet's Lua sandbox has no file listing.
+- `reinterpret_cast<void(__cdecl*)(void*, const char*)>(0x434370E4u)(luaState, list.c_str());`: lua_pushstring
+- `int __cdecl NativeOpenPath(void* luaState) noexcept`: skeetsdk.open_path(path): opens a folder inside the CS:GO folder in Explorer (no files: that would run them).
+- `int __cdecl NativeSteamAvatar(void* luaState) noexcept`: skeetsdk.steam_avatar(account_id) -> rgba, width, height, or nothing while Steam has no image yet (it is then asked for it; call again later). The community build's player_steam_avatar_texture: medium (64), else small (32).
+- `const auto fail = [luaState](const char* why) {`: on failure only the reason string (no width / height): callers check the width
+- `reinterpret_cast<void(__cdecl*)(void*, const char*)>(0x434370E4u)(luaState, why);`: lua_pushstring
+- `const auto proc = [steam](const char* name) { return GetProcAddress(steam, name); };`: this steam_api.dll (bin\) only has the flat API: SteamAPI_SteamFriends_v017 / SteamAPI_SteamUtils_v010 and SteamAPI_ISteam*_* functions (cdecl, the interface first)
+- `reinterpret_cast<void(__cdecl*)(void*, const char*, std::size_t)>(0x43426891u)(luaState, rgba.data(), rgba.siz`: lua_pushlstring
+- `int __cdecl NativeUiMove(void* luaState) noexcept`: skeetsdk.ui_move(item, anchor): moves a ui reference to just after another one in the same group (after the anchor's colour pickers, which sit on its row), so script items can go under the built-in option they belong to. A group's items are a pointer vector at group+0x80/+0x84 in display order; this rotates inside it, never reallocates. Reference -> element: the 0x1C-byte slots at 0x43479760 (docs/skeet_color_picker_popup_re.md).
+- `constexpr std::uint8_t CHECKBOX_TYPE = 3, COLOR_PICKER_TYPE = 12;`: header byte +0x19
+- `const bool toNextOption = type(luaState, 3) == LUA_TYPE_NUMBER && args[2] == 1.0;`: a 3rd argument of 1: also past the anchor's own sub-items, up to the next checkbox (the next option)
+- `if (from <= at) std::rotate(from, from + 1, at + 1);`: item ends up where `at` was
+- `int __cdecl NativeGlowVisible(void* luaState) noexcept`: skeetsdk.glow_visible(players 1-32, players 33-64, r, g, b, a): bit masks, colour 0-255
+- `int __cdecl NativeGlowStyle(void* luaState) noexcept`: skeetsdk.glow_style(index)
+- `const auto args = *reinterpret_cast<const double* const*>(static_cast<std::uint8_t*>(luaState) + 0x10);`: optional: full bloom's render-when-occluded, -unoccluded, stencil test value (for tuning)
+
+## `skeet\esp_styles.hpp`
+
+- `bool Install() noexcept;`: Player ESP styles from the community skeet build (lua/esp_styles.lua makes the menu): skeet's own box and health bar drawing in esp_paint is detoured to ours when a non-default style is picked. Patches code inside the CRC range, so Install() runs before extra(). Lua: skeetsdk.esp_style(slot, value): slot 1.. = a setting (see Slot in esp_styles.cpp); any write turns the styles on, slot 0 = 0 turns them off (skeet draws as before).
+- `int __cdecl NativeListFiles(void* luaState) noexcept;`: skeetsdk.list_files(directory, "ext ext") -> newline-separated names; skeetsdk.open_path(path). For lua/esp_extras.lua's hit sounds (skeet's Lua sandbox has no file listing / shell).
+- `int __cdecl NativeSteamAvatar(void* luaState) noexcept;`: skeetsdk.steam_avatar(account_id) -> rgba string, width, height (nothing until Steam has the image)
+- `int __cdecl NativeUiMove(void* luaState) noexcept;`: skeetsdk.ui_move(item, anchor[, 1]): puts a ui reference just under another of the same group (with 1: under the anchor's sub-items too, right before the next checkbox)
+- `int __cdecl NativeGlowStyle(void* luaState) noexcept;`: skeetsdk.glow_style(index): lua/esp_extras.lua's Glow style (0 Default, 1 Rim glow 3D, 2 Edge highlight, 3 Edge highlight pulse, 4 Full bloom), for the menu preview (player_preview.cpp) and the in-game glow
+- `int __cdecl NativeGlowVisible(void* luaState) noexcept;`: skeetsdk.glow_visible(players 1-32, players 33-64, r, g, b, a): the players in the bit masks glow in this colour instead of skeet's (lua/esp_extras.lua's Visible glow color, every paint; masks 0: off)
+- `int __cdecl NativeHitSoundMute(void* luaState) noexcept;`: skeetsdk.hit_sound_mute(1 | 0): skip skeet's own hit marker sound (lua/esp_extras.lua plays a custom one)
+
+## `skeet\feature_binds.cpp`
+
+- `namespace skeetsdk::FeatureBinds`: Offsets are the SkeetSDK's CMenu / CTab / Child / Checkbox layout (SkeetSDK/skeetsdk.h); menu code addresses as in ui_tabs.cpp. Element geometry and the value update: docs/skeet_menu_binds_re.md.
+- `constexpr std::uintptr_t CHECKBOX_SET_VALUE_ADDRESS = 0x433AD3C8u;`: the click path: value, callbacks, tied elements
+- `constexpr std::size_t CHILD_SCROLLABLE = 0x94, CHILD_SCROLL = 0xA8;`: bool, int pixels
+- `constexpr std::size_t ELEMENT_VALUE = 0x5C;`: bool* checkbox; int* slider / combobox / multiselect
+- `constexpr int LABEL_ROW_HEIGHT = 14;`: an element's first line (checkbox hit height 13 + 1)
+- `constexpr int ROW_RIGHT_MARGIN = 10;`: keep clear of the container's scrollbar
+- `constexpr std::uintptr_t KEY_NAMES_ADDRESS = 0x43472DE0u;`: "[KEY]" labels, as skeet's Hotkey::Render 0x43330CC3 draws its key text (docs/skeet_menu_binds_re.md 4, 9).
+- `constexpr std::uintptr_t KEY_NAMES_ADDRESS = 0x43472DE0u;`: uint32[256], up to 4 chars, big-endian
+- `constexpr int KEY_FONT_FLAGS = 0x84;`: small pixel font (0x04) + right-aligned (0x80): x = right edge
+- `constexpr int KEY_LABEL_DY = 2;`: text y = row y + 2
+- `constexpr int KEY_HIT_MIN_WIDTH = 34, KEY_HIT_RIGHT = 8, KEY_HIT_TOP = 1, KEY_HIT_HEIGHT = 11;`: Hotkey::IsHovered
+- `constexpr int HOTKEY_TEXT_RESERVE = 16;`: room for a skeet hotkey's "[XX]" left of its Pos
+- `constexpr int EMPTY_LABEL_WIDTH = 14;`: "[-]", where the dropdown opens before a label exists
+- `constexpr std::size_t NAME_BUFFER_SIZE = 128;`: bytes, what name_to_wide wants
+- `constexpr int ITEM_HEIGHT = 20, POPUP_WIDTH = 125, VALUE_POPUP_WIDTH = 150, TEXT_PAD = 10, COLUMN_GAP = 16;`: Popup / search look: skeet's HotkeyPopup::Render 0x43330648 (fill, border, inset hover, bold hovered text at x+10, accent for the selected item). Colours ABGR.
+- `constexpr float OVERLAY_DEPTH = 0.1f;`: in front of skeet's popups (0.15) and scrollbars (0.25)
+- `constexpr int FLASH_BAR_WIDTH = 2, FLASH_BAR_GAP = 6;`: accent bar left of the found row
+- `constexpr float FLASH_WASH_ALPHA = 22.f;`: faint accent tint over the row, 0..255
+- `class __declspec(novtable) IRenderer`: IRenderer slots used here (menu_anim.cpp has the wider layout).
+- `virtual void Rect(int x, int y, int w, int h, int color) = 0;`: 4
+- `const wchar_t* text, std::size_t len) = 0;`: 15
+- `virtual void __fastcall MeasureText(int* out, const wchar_t* text, std::size_t len, int flags) = 0;`: 17
+- `virtual void __fastcall SetClipping(bool on) = 0;`: 26 (ResetBounds; false = no clip)
+- `virtual bool Clipping() = 0;`: 27
+- `virtual void __vectorcall SetDepth(float z) = 0;`: Z of every quad drawn after (depth test LESSEQUAL, default 0.5; container scrollbars and fades 0.25, skeet's popups 0.15), so it decides what is in front, not draw order.
+- `virtual void __vectorcall SetDepth(float z) = 0;`: 29
+- `virtual float __vectorcall Depth() = 0;`: 30
+- `template <typename F>`: {first, last} vector of pointers, sanity-capped like the rest of the menu code here.
+- `template <typename F>`: Each named element of a container with its bind path "tab/container/element". A name repeated among the container's bindable elements gets "#2", "#3"... so each has its own bind; the first keeps the plain path (binds saved before the suffix still match).
+- `name.substr(0, name.find(L'\n')) });`: label: text after '\n' is a hidden uniqueness key (Lua convention)
+- `int Scroll(void* child) noexcept { return At<bool>(child, CHILD_SCROLLABLE) ? At<int>(child, CHILD_SCROLL) : 0`: Containers sit at menu->Pos + child->Pos; elements at that + their Pos, minus the container's scroll.
+- `Rect4_t RowRect(void* menu, void* child, void* element) noexcept`: The element's first line (its label) out to the container's right edge, where gamesense puts "[KEY]".
+- `int LabelRight(void* menu, void* child, void* element) noexcept`: Right edge of an element's "[KEY]": where skeet ends a hotkey's text on a row (the container layout 0x433AD23F puts it at child.Size.x - 2 * child.Padding.x), or just left of anything else on the row (a colour picker swatch, skeet's own hotkey text) so the two never overlap.
+- `const int left = At<std::uint8_t>(other, OBJECT_TYPE) == TYPE_HOTKEY ? o.x - HOTKEY_TEXT_RESERVE : o.x;`: A hotkey's text runs left of its Pos (right-aligned at Pos.x + size.x); a swatch starts at Pos.x.
+- `bool Hovered(void* menu, void* child, void* element, Vec2_t screen) noexcept`: The element's own IsHovered (vtbl[1]), which takes the cursor in element space.
+- `bool InView(void* menu, void* child, const Rect4_t& r) noexcept`: Inside the container's visible (scrolled) area.
+- `reinterpret_cast<SetValueFn>(CHECKBOX_SET_VALUE_ADDRESS)(element, on);`: no-op when unchanged
+- `int ValueOf(void* element) noexcept`: Slider value / combobox index / multiselect bitmask.
+- `void SetValue(void* element, int value) noexcept`: Like a user edit, and what skeet's own Slider / Combobox / Multiselect SetValue do (0x43398ECF, 0x433F49B3): the value, then OnValueSet (vtbl[7]), which clamps a slider, syncs the combobox's selected item / the multiselect's text and runs the callbacks. Window thread only.
+- `struct Bind_t`: --- binds ----------------------------------------------------------------------------------
+- `struct Bind_t`: A checkbox bind drives the checkbox. Any other bind holds the element at `value` while active and puts back what it had before (`base`) when released, like a gamesense override.
+- `int value = 0;`: saved
+- `bool on = false;`: runtime
+- `int base = 0;`: runtime: the value before the bind took over
+- `bool show = true;`: saved: listed by skeetsdk.binds() (the keybind list in lua/info_windows.lua)
+- `std::recursive_mutex lock;`: WndProc (game thread) vs. menu render
+- `std::vector<int> held;`: keys down right now, for releasing on focus loss
+- `int swallowUp = 0;`: the button that set a key: its release is ours too
+- `std::wstring DataFile(const wchar_t* name)`: %APPDATA%\madrillasense\: the game folder is under Program Files, not writable without admin.
+- `nlohmann::json& entry = out[WideToUtf8(path)];`: Explicit keys, not an initializer list (that form miscompiled in debug_server.cpp).
+- `std::wstring KeyName(int key)`: Skeet's own key name ("F", "M4", "SHF"; "-" for none), from the table Hotkey::SetKey 0x4341859F uses.
+- `void Drive(void* element, Bind_t& bind, bool on) noexcept`: Turn a bind on / off on its element.
+- `return Type(element) == TYPE_CHECKBOX ? Checked(element) : bind.on;`: a checkbox can be clicked by hand
+- `void OnKey(int key, bool down)`: A bound key went down / up: gamesense's hotkey modes.
+- `if (down == (it != held.end())) return;`: autorepeat / release we never saw go down
+- `void ApplyIdle(void* element, Bind_t& bind) noexcept`: The state a mode puts the element in while its key is up (toggle keeps what it has).
+- `bool idleApplied = false;`: Once the menu exists: put every loaded bind in its idle state (an Off hotkey / Always on override has to take effect without a key press).
+- `Bind_t& BindFor(const std::wstring& path, void* element)`: The bind for a path; a new one starts out holding the element's current value.
+- `const wchar_t* const MODE_NAMES[4] = { L"Always on", L"On hotkey", L"Toggle", L"Off hotkey" };`: --- popup ----------------------------------------------------------------------------------
+- `const wchar_t* const MODE_NAMES[4] = { L"Always on", L"On hotkey", L"Toggle", L"Off hotkey" };`: Like skeet's hotkeys: the "[KEY]" label on a bound row is clicked to set the key (it turns red, the next key or mouse button is the key, Esc sets none) and right-clicked for the mode dropdown. Right-clicking the element itself opens the dropdown too (that is how a bind starts). Dropdown rows 0..3: the modes. Row 4, for value binds: take the element's current value as the one the bind holds. Last row: "Show in keybinds", whether the keybind list shows this bind.
+- `void* listenElement = nullptr;`: Setting a key: the element whose label is red.
+- `struct KeyLabel_t { void* element; std::wstring path; Rect4_t rect; };`: Key labels as drawn this frame (screen rects), for clicks.
+- `void OpenPopup(void* element, const std::wstring& path, Vec2_t labelLeftTop) noexcept`: Skeet opens its dropdown just left of the hotkey text (HotkeyPopup x = -w, y = 0 from the hotkey).
+- `std::wstring ValueText(void* element, int value)`: How a value reads in the popup / key label.
+- `auto* item = At<std::uint8_t*>(element, COMBOBOX_ITEMS_BEGIN);`: Items: {wchar_t* begin, end, cap, pad, int Index} (20 bytes) at +0x7C; the value is an item's Index.
+- `return;`: stays open, like a checkbox
+- `if (!bind.on) bind.base = bind.value;`: nothing to restore beyond what it is now
+- `void SetListenKey(int key)`: The key for the red label. Esc = none ("[-]", like skeet); a bind without a key stays (keeps its mode and value) but nothing presses it.
+- `if (bind.on && bind.mode != ALWAYS_ON) Drive(listenElement, bind, false);`: let go of the old key's hold
+- `bool searchFocus = false;`: --- search ---------------------------------------------------------------------------------
+- `int resultsLeft = 0, resultsWidth = 0;`: as last drawn (the list widens to fit)
+- `if (At<bool>(item.child, CHILD_SCROLLABLE))`: Scroll the container so the found row sits mid-view (render: element y = Pos.y - scroll).
+- `int bottom = 0;`: content height: lowest visible element
+- `const int target = At<Vec2_t>(item.element, OBJECT_POS).y - (view - LABEL_ROW_HEIGHT) / 2;`: ponytail: max scroll guessed from content + 10 px; skeet's wheel handler re-clamps on next scroll
+- `int MouseKey(UINT msg, WPARAM w) noexcept`: --- input ----------------------------------------------------------------------------------
+- `Item_t HoveredBindable(void* menu)`: Bindable element under the cursor in the shown tab, or null.
+- `if (!Rect4_t{ c.x + p.x, c.y + p.y, s.x, s.y }.Contains(cursor)) return;`: scrolled-out elements too
+- `bool Handle(UINT msg, WPARAM w, LPARAM l)`: true = the message is ours and the game / skeet never see it.
+- `ClosePopup();`: and the click goes on to whatever is under it
+- `if (open && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN))`: The key label: left = set the key, right = modes.
+- `if (open && msg == WM_RBUTTONDOWN)`: The element itself: modes, opened where its label goes.
+- `bool disabled = false;`: --- fault guard ---------------------------------------------------------------------------- A fault in this module's input or drawing must not take the game down: it is caught, the module switches itself off (the game and skeet keep running without it) and the fault is written to %APPDATA%\madrillasense\feature_binds_fault.txt with module-relative addresses. The guarded calls run with `lock` held by the caller, so the lock is released normally after.
+- `const auto* stack = reinterpret_cast<const std::uintptr_t*>(faultContext.Esp);`: Return addresses into our image / skeet's, a rough call chain.
+- `void Box(IRenderer* r, const Rect4_t& b, std::uint32_t fill) noexcept`: --- drawing --------------------------------------------------------------------------------
+- `int KeyTextWidth(IRenderer* r, const std::wstring& text) noexcept`: Skeet's hotkey key text: small font (flags 0x84), drawn one pixel down from the row.
+- `void DrawKeyText(IRenderer* r, int right, int rowY, const std::wstring& text, std::uint32_t color) noexcept`: `right` / `row_y`: the text's right edge and the element's row (flag 0x80 right-aligns at x).
+- `Rect4_t KeyHitRect(int right, int rowY, int textWidth) noexcept`: Clickable area of a key label, as skeet's Hotkey::IsHovered: from the text's left (at least 34 px) to 8 px past its right edge, 11 px tall from row y + 1.
+- `struct Slide_t`: A tab's state in menu_anim's tab slide this frame.
+- `int clip[4]{};`: content area {x, y, w, h}
+- `bool Place(Rect4_t& row) const noexcept`: Shift a row with the tab's content and cut it to the content area; false if nothing is left.
+- `constexpr auto TOOLTIP_DELAY = std::chrono::milliseconds(1000);`: --- tooltips (like divinity's gui/tooltips.cpp + Form::DrawTooltip) ------------------------- Hover an element 1 s (Shift: at once) and its text fades in next to the cursor, wrapped at 260 px. Keyed by the bind path "tab/container/element"; a key without '/' matches that label in any container. Built-ins below; scripts add theirs with skeetsdk.set_tooltip(path, text).
+- `std::map<std::wstring, std::wstring> tooltips;`: under `lock`
+- `Item_t hit{};`: The element under the cursor in the shown tab (settled, nothing of ours open on top).
+- `const float reveal = tipAnim * tipAnim * (3.f - 2.f * tipAnim);`: smoothstep
+- `window = FindCurrentGameWindow();`: Here, not in Install: skeet subclasses the window in its entry, and ours has to sit on top of it to see right clicks before the menu eats them.
+- `if (window != nullptr)`: Each skeet window keeps an HWND at +0x08 for GetClientRect (drag clamp: a third of the menu stays inside it) and ScreenToClient (wheel). It can be another process's window (seen: a hidden 120x0 Chrome_MessageWindow when another app was in front at injection), which pins the menu off-screen on every drag. Use the game's.
+- `keyLabels.clear();`: "[KEY]" on bound rows, exactly like skeet's hotkey text: on the shown tab, and on both tabs during menu_anim's tab slide, moving and fading with their content. Recorded for clicks (only when settled).
+- `const Slide_t slide = SlideOf(flashTab);`: The found row's tab slides in first (Pick switched to it): ride along with the content and start fading only once it has landed.
+- `float t = std::chrono::duration<float>(left).count() / std::chrono::duration<float>(FLASH_TIME).count();`: Accent bar beside the row plus a barely-there wash, both easing out.
+- `const Rect4_t box = SearchRect(menu);`: Search box and results.
+- `std::vector<std::wstring> where(results.size());`: "tab > container" dimmed on the right; the list widens leftwards so names never run into it.
+- `std::replace(where[i].begin(), where[i].end(), L'/', static_cast<wchar_t>(0x203A));`: single right-pointing angle quote
+- `const int current = ValueOf(popupElement);`: Accent while the bind already holds what the element shows now.
+- `using TypeFn = int(__cdecl*)(void*, int);`: skeetsdk.set_tooltip(path, text): path = "tab/container/element" or just the element's label; "" / nil text removes it
+- `std::string out;`: "element|mode;" per bind whose key is set, mode is not Always on, and which is on right now
+- `reinterpret_cast<void(__cdecl*)(void*, const char*)>(0x434370E4u )(luaState, out.c_str());`: lua_pushstring
+
+## `skeet\feature_binds.hpp`
+
+- `bool Install() noexcept;`: Right-click a checkbox, slider, combobox or multiselect in the menu: a gamesense-style hotkey popup (key, Always on / On hotkey / Toggle / Off hotkey). A checkbox is switched by the key; the others are held at a stored value while the bind is active ("Use current" in the popup) and get their own value back after. Plus a feature search box above the menu (click it or Ctrl+F): matching elements are listed, picking one opens its tab and flashes it. Binds are kept by "tab/container/element" name in madrillasense_binds.json next to csgo.exe; a name repeated in one container gets "#2", "#3"... so each element has its own bind. Subclasses the game window and draws through menu_anim's overlay, so call it after menu_anim::Install (it touches nothing in the CRC-checked range).
+- `int __cdecl NativeBinds(void* luaState) noexcept;`: Lua: skeetsdk.binds() -> "element|mode;element|mode;..." for each right-click bind that is active now (has a key, mode is not Always on, the element is on). mode: 1 On hotkey, 2 Toggle, 3 Off hotkey.
+- `int __cdecl NativeSetTooltip(void* luaState) noexcept;`: Lua: skeetsdk.set_tooltip(path, text). Hover text for a menu element, shown like divinity's tooltips (1 s hover, Shift at once). path = "tab/container/element" (e.g. "AA/Other/Massive fake") or just the label; "" removes it.
+
+## `skeet\fontawesome.cpp`
+
+- `namespace skeetsdk::Fontawesome`: See fontawesome.hpp for what this does and why it is built this way. The cheat's text engine (reverse engineered from the IDB) works per character on the font's own device context: font creation   CreateFontIndirectW, then GetFontUnicodeRanges twice (size, data); the ranges become a bitmap of supported BMP code points in the font object, which is checked first for every character (an unsupported one is never drawn, and a failed glyph clears its bit) glyph caching   GetCharABCWidthsW / GetGlyphOutlineW(GGO_GRAY8_BITMAP) for antialiased fonts, GetCharWidth32W / ExtTextOutW of one character into a DIB for the others Those references are instructions in the cheat's image that skeet_t::fix_imports() points at gdi32 (a `call rel32`, or a `mov eax, imm32` that loads the function's address); the sites are listed in Binary/imports.h. Install() points the ones above at the functions in this file.
+- `std::uint16_t primary;`: real code point, in primary_style
+- `std::uint16_t regular;`: alias code point for the regular style, 0 if none
+- `std::uint16_t brands;`: alias code point for the brands style, 0 if none
+- `std::uint16_t icon;`: index into ICONS
+- `constexpr UINT PUA_FIRST = 0xE000;`: Code points we handle live in the Private Use Area; kind_of / real_of cover all of it.
+- `constexpr double ICON_SCALE = 0.9;`: icon height relative to the text it sits in
+- `std::array<std::uint8_t, PUA_COUNT> kindOf{};`: 0 not ours, else style + 1
+- `std::array<std::uint16_t, PUA_COUNT> realOf{};`: code point inside the font, 0 = same as the key
+- `std::vector<WCRANGE> extraRanges;`: what GetFontUnicodeRanges gets appended
+- `bool FailAt(const char* format, const char* api, unsigned address = 0) noexcept`: For "<api name> ... 0x<address>" messages.
+- `bool SetKind(UINT codePoint, std::uint8_t style, UINT real) noexcept`: --- tables ---------------------------------------------------------------------------------
+- `if (index >= PUA_COUNT || kindOf[index] != 0) return false;`: outside the PUA, or taken twice
+- `struct Glyph_t`: Which font and which code point inside it a code point stands for.
+- `int style;`: -1: not an icon
+- `const wchar_t* FaceOf(int style) noexcept`: --- fonts ----------------------------------------------------------------------------------
+- `HFONT FontFor(HDC dc, int style) noexcept`: A Font Awesome font for the style, as big as the font selected into `dc` (a bit smaller).
+- `if (fontCacheSize == fontCache.size()) return nullptr;`: never seen: more sizes than anyone uses
+- `wanted.lfWeight = FW_NORMAL;`: each style is its own face; solid is heavy by itself
+- `class FontScope`: Selects the icon font into the device context for the length of a call, then puts the old one back.
+- `bool GlyphMetricsOf(HDC dc, UINT codePoint, GLYPHMETRICS& metrics) noexcept`: --- the redirected gdi32 calls -----------------------------------------------------------
+- `bool GlyphMetricsOf(HDC dc, UINT codePoint, GLYPHMETRICS& metrics) noexcept`: Advance and bearings from the glyph metrics, for fonts GDI will not give ABC widths for.
+- `if ((format & GGO_GLYPH_INDEX) == 0)`: with the flag `ch` is a glyph index, not a character
+- `if (text != nullptr && count == 1)`: the engine draws one character at a time
+- `TEXTMETRICW icon{};`: Drawn from the top, the icon would sit where the menu font's top is: line the baselines up instead.
+- `DWORD WINAPI HookGetFontUnicodeRanges(HDC dc, LPGLYPHSET set)`: The size query (lpgs == nullptr) and the fill must agree: the caller sizes its buffer from the first.
+- `const Name_t* FindName(const char* name) noexcept`: --- icon names -----------------------------------------------------------------------------
+- `UINT ResolveIcon(std::string spec, std::string& error)`: "car", "solid/car", "regular/heart", "brands/discord"; "fa-car" and "fas/far/fab" work too. Returns the code point to put in text (0 and an error message when there is none).
+- `HMODULE ThisModule() noexcept`: --- installing -----------------------------------------------------------------------------
+- `const HRSRC found = FindResourceW(module, resource, MAKEINTRESOURCEW(10));`: RT_RCDATA
+- `return AddFontMemResourceEx(const_cast<void*>(data), size, nullptr, &fonts) != nullptr && fonts > 0;`: A private font: only this process sees it, and it goes away with it. The data stays mapped.
+- `bool FaceWorks(int style, UINT sample) noexcept`: The face really loaded (CreateFontIndirectW quietly substitutes another one when it did not) and has the glyph we will ask it for.
+- `bool PrepareFonts() noexcept`: Tables and fonts: everything Install() does except touching the cheat's code.
+- `struct Site_t`: Call sites in the cheat's image that skeet_t::fix_imports() points at gdi32 (Binary/imports.h).
+- `bool ReadSite(std::uintptr_t site, bool& relative, std::uintptr_t& target) noexcept`: fix_imports() writes a site in one of two forms: a relative E8/E9 call, or an opcode followed by the function's absolute address (the cheat loads some pointers with `mov eax, imm32`). Reads where the site points now; false for any other instruction.
+- `if ((code[0] >= 0xB8 && code[0] <= 0xBF) || code[0] == 0x68)`: mov r32, imm32 / push imm32
+- `bool Redirect(std::uintptr_t site, std::uintptr_t hook) noexcept`: Makes the site point at `hook` instead, keeping its form (relative call or absolute address).
+- `bool PatchCallSites() noexcept`: All or nothing: every site must point at the expected gdi32 function before any is changed.
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: --- Lua (same C API addresses as ui_tabs.cpp) ------------------------------------------
+- `GET_FIELD(luaState, -1, "get_icon");`: Runs on every load and the GC is off, so do not allocate the closure again every time.
+
+## `skeet\fontawesome.hpp`
+
+- `bool Install() noexcept;`: Font Awesome Free icons as text, so they can go into any label the menu draws: skeetsdk.get_icon(name)  ->  string, or nil and a message ui.new_checkbox("LUA", "A", skeetsdk.get_icon("car") .. "  Drive") `name` is a Font Awesome Free icon name (or alias): "car", "gear", "home". Prefix a style with a slash to pick it: "solid/heart", "regular/heart", "brands/discord". Without a style the icon's main one is used (solid, else brands, else regular). The result is one Private Use Area character in UTF-8; text built from it works anywhere the menu draws text: checkboxes, sliders, buttons, labels, tab names. How it works. The cheat draws text with its own glyph cache on top of GDI: for each character it asks the font's list of supported code points (GetFontUnicodeRanges), then measures and rasterizes the glyph on the font's own device context (GetCharABCWidthsW / GetCharWidth32W / GetGlyphOutlineW or ExtTextOutW). Install() embeds the Font Awesome fonts as private process fonts and redirects exactly those calls, at the cheat's own call sites, to functions that - add the icons' code points to the font's supported list, and - for an icon's code point, run the call with the matching Font Awesome font (same height as the text, a little smaller) selected instead of the menu font, and put the menu font back afterwards. Every other character, and every other user of GDI (the game itself), goes straight to gdi32. Regular and brands icons that share a code point with a solid one (or with each other) get an unused Private Use code point as an alias; GDI chooses glyphs by code point only. get_icon hands out the alias.
+- `bool Install() noexcept;`: Installs the font redirection. Like config_scripts::Install and ui_tabs::Install it patches code inside the CRC-checked range, so call it AFTER skeet_t::fix_imports() (the import sites it redirects are written there) and BEFORE skeet_t::extra(). Returns false, and changes nothing, if a font cannot be loaded or a call site is not what it was checked against; LastError() says which.
+- `void RegisterLuaApi(void* luaState) noexcept;`: Adds skeetsdk.get_icon to the Lua state. Meant to be called for every script load (the Lua guard does); it is idempotent and cheap. Without a successful Install() get_icon returns nil and a message.
+
+## `skeet\game_window.hpp`
+
+- `inline HWND FindCurrentGameWindow() noexcept`: MIGI changes the title. Bind input only to a window owned by this game process.
+
+## `skeet\glove_tint.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `namespace skeetsdk::GloveTint`: Offsets for the CS:GO build this loader targets: materialsystem CCompositeTexture::CreateCompositingMaterial (0x1003F5E0) calls g_pMaterialSystem->CreateMaterial("compositing_material_N", kv) through vtable +0x14C. KeyValues (client KeyValues::FindKey 0x1099A6D0): key symbol = [kv] & 0xFFFFFF, string value at +0x04, data type at +0x10, IKeyValuesSystem* at +0x14 (GetSymbolForString = vtable +0x10), next sibling +0x1C, first child +0x20. KeyValues::FindKey(const char* name, bool create) at client.dll + 0x99A6D0 (__thiscall). mat_reloadwearablecustommaterials: static ConCommand at client.dll + 0xDFCBDC, name pointer at +0x0C, flags at +0x14 (0x400a = FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY | FCVAR_CLIENTDLL).
+- `constexpr std::uintptr_t LUA_TYPE_ADDRESS = 0x4343654Au;`: Lua C API in the mapped cheat image (same addresses ui_tabs / the Lua guard use).
+- `constexpr std::size_t MEMALLOC_REALLOC = 3;`: tier0 IMemAlloc::Realloc
+- `std::mutex tintLock;`: composites may be built off the main thread
+- `using Colors = std::array<std::array<int, 3>, 8>;`: Per skin (SkinKey): palette colours that replace the skin's own. -1 = keep the skin's colour.
+- `struct Overlay_t`: The last glove composite built (the equipped glove), as glove_current reports it. Per skin: a PNG painted over one palette region as the composite's full-colour $pattern.
+- `int region = 0, opacity = 100;`: opacity 0..100 %
+- `int brightness = 100;`: image colours scaled by 0..200 %
+- `bool whole = false;`: region 1 of a mask whose every pixel is region 1
+- `bool keepDetail = true;`: whole: each part keeps its surface (wraps, straps, stitching)
+- `double scale = 1, rotation = 0;`: pattern repeats across the UV map, degrees
+- `double scaleY = 0;`: repeats down the UV map when different from scale (0 = same)
+- `double offsetX = 0, offsetY = 0;`: shift in UV units (0..1 = one image width/height)
+- `std::string mask;`: replaces the skin's $materialmask when set (CS2 ports)
+- `std::string base;`: "$key\tvalue\n..." written first: a template skin's detail/AO/grunge
+- `std::string normalPath;`: tangent-space normal map in the glove's UV layout -> composite $bumpmap
+- `std::string normalName;`: its VTF under materials/madrillasense/ (written when loaded)
+- `std::string passes;`: "<pass>\t$key\tvalue\n...": pass 0/2/4 = that composite ($compositemode), m = the glove's own cs_custom_material (the CS2 shine, docs/glove_specular_re.md).
+- `std::vector<std::uint8_t> bgra;`: decoded on the first composite that uses it (LoadOverlayImages)
+- `unsigned overlayCount = 0;`: each PNG load gets its own texture name (the material system caches by name)
+- `const unsigned SESSION_TAG = GetTickCount();`: Tags this DLL load's texture names: ids restart at every load, and a name reused across loads would pick up an earlier session's file (or the material system's cached texture of that name).
+- `std::string overlayFile;`: the VTF last written, deleted when replaced
+- `bool cleanGloves = false;`: skeetsdk.glove_clean (tint_lock)
+- `std::atomic<bool> browsing{ false };`: the PNG file dialog is open
+- `std::string browsed;`: the file it returned, until Lua collects it (tint_lock)
+- `unsigned lastGloveSize = 0;`: resolution of the last glove composite
+- `bool GloveMask(const char* mask, std::string& folder, std::string& file)`: "models/weapons/customization/glove_slick/material_mask2" (or with backslashes, any case) -> folder "glove_slick", mask "material_mask2"
+- `void* FindChild(void* kv, void* system, const char* name) noexcept`: Direct child of `kv` named `name`, or null.
+- `void HideChild(void* kv, void* system, const char* name) noexcept`: Unlinks child `name` from `kv` so the material never sees it (the shader then uses its default). ponytail: the node is leaked (a few dozen bytes per glove build) rather than freed through the KeyValues system's allocator.
+- `int IntValue(void* key, int fallback) noexcept`: Integer value of `key` whether the parser stored it as int, float or string; `fallback` if absent.
+- `void SetString(void* key, const char* text) noexcept`: Replaces a value with a string (int/float values and keys FindKey just created too). The game frees KeyValues strings with tier0's allocator, so the buffer comes from there too; in place when it fits (short values like "[ 57 55 54 ]" do not).
+- `At<std::uint8_t>(key, KV_TYPE) = KV_TYPE_STRING;`: an int/float/new key holds no string
+- `void* FindOrAddChild(void* kv, const char* name) noexcept`: Child `name` of `kv`, created when missing.
+- `bool WriteVtf(const std::string& path, UINT width, UINT height, const std::vector<std::uint8_t>& bgra)`: Minimal VTF 7.2: one BGRA8888 mip, no low-res thumbnail.
+- `put(20, 0x100u | 0x200u);`: NOMIP | NOLOD
+- `put(24, std::uint16_t{ 1 });`: frames
+- `put(48, 1.f);`: bumpmap scale
+- `put(52, 12u);`: IMAGE_FORMAT_BGRA8888
+- `header[56] = 1;`: mip count
+- `put(57, 0xFFFFFFFFu);`: no low-res image
+- `put(63, std::uint16_t{ 1 });`: depth
+- `bool WriteBmp(const std::string& path, UINT size, const std::vector<std::uint8_t>& bgra)`: 32-bit top-down BMP (alpha 255): what glove_cs2_pattern hands glove_overlay, which reads it with WIC.
+- `std::string GameDirectory()`: The folder csgo.exe is in, with a trailing slash.
+- `HRESULT DecodeImage(const char* path, UINT& width, UINT& height, std::vector<std::uint8_t>& bgra)`: PNG (or anything else WIC reads) -> straight-alpha BGRA. A relative path is under the game folder.
+- `std::string OverlayDirectory()`: csgo/materials/madrillasense/ next to csgo.exe (a loose-file search path of the game).
+- `void ApplyPasses(void* kv, const std::string& passes, char pass) noexcept`: Writes the "<pass>\t$key\tvalue" lines of `passes` whose pass is `pass` into `kv`.
+- `struct ProjectionMap_t { unsigned width = 0, height = 0; std::vector<std::uint16_t> st; };`: tools/glove_projection_maps.py's map for a glove folder: per texel of the glove texture, where it lands on a plane over the back of the hand (s, t = -1 + 3 * v / 65534; 0..1 = the image square, the same place and size on every glove; 65535 = not on the glove). Empty if the file is missing. Cached; tint_lock held.
+- `unsigned compositeSize = 1024;`: Resolution of the glove composite being built (the baked overlay matches it), set by the hook. In game gloves composite at 512 >> mat_picmip; inventory previews at 1024 (docs/glove_composite_size_re.md).
+- `std::map<void*, bool> gloveComposites;`: CCompositeTexture::CreateCompositingMaterial passes its own this+272 as the material name; the composite's final resolution is at this+620. 1024 if the name is not inside a CCompositeTexture. CCompositeTexture* of every glove composite built (name - 272) -> already invalidated by NativeGloveRefresh. Never erased: a stale one can sit in the generator cache long after its material is gone. ponytail: grows by one entry per glove build; prune if it ever matters.
+- `std::uint8_t* CompositeFromName(const char* name) noexcept`: The CCompositeTexture whose this+272 is `name`, or nullptr.
+- `std::vector<std::uint8_t> BakeProjected(const Overlay_t& overlay, const ProjectionMap_t& map, unsigned size)`: The overlay laid flat over the hand: each texel samples the image where its glove point projects, after the user's placement (rotation, repeats, offset) in that plane. The image's short side spans the hand's long side; it tiles past its edges. Texels off the glove keep `color`. Baked at size x size (the composite's resolution), sampling the map at the nearest texel.
+- `const double fitX = h < w ? h / w : 1.0, fitY = w < h ? w / h : 1.0;`: short side = 1
+- `if (s == 65535) continue;`: alpha 0: shows the region colour
+- `double x = 3.0 * s / 65534.0 - 1.5, y = 3.0 * t / 65534.0 - 1.5;`: stored -1..2, centred on 0
+- `const double fx = x * w - 0.5, fy = y * h - 0.5;`: Bilinear, wrapping.
+- `bool LoadOverlayImages(Overlay_t& overlay)`: Points the composite's pattern at the overlay, blended over `color` (the region's colour, so transparent pixels and the opacity keep it). Whole glove with a projection map: baked flat over the hand (placement baked in). Otherwise: repeated `scale` times across the UVs and rotated. Decodes an overlay's image (and writes its normal map's VTF) the first time a composite needs it, not when Lua registers it: the script registers every saved skin's overlay at load, and decoding them all on the game thread froze it for 5 s+. tint_lock held.
+- `for (int c = 0; c < 3; ++c)`: pixels are B G R, color is R G B
+- `if (!overlayFile.empty()) DeleteFileA(overlayFile.c_str());`: its texture is already loaded
+- `if (!overlay.base.empty())`: A template skin's settings replace the equipped skin's (its detail textures, AO, grunge), so a CS2 port looks the same over any skin of the glove. Skin settings the template does not set are hidden (renamed), so the shader uses its defaults as it would for the template skin. $damagelevels* stay: an unset pair can divide by zero (docs/glove_detail_normals_re.md).
+- `void* system = KeyValuesSystemOf(kv);`: Our normal map replaces the glove's in the composite's normal pass ($bumpmap is its base; the stock detail normals are zeroed since the map carries its own). docs/glove_detail_normals_re.md Only on the normal pass ($compositemode 2): the glove's three composites (0 albedo, 2 normal, 4 masks) each get their own KeyValues, and a $bumpmap on the others showed up as the albedo.
+- `if (!overlay.normalName.empty() && mode == 2)`: written by NativeGloveOverlay, before any composite needs it
+- `if (!overlay.mask.empty())`: Whole glove: tools/whole_glove_masks.py wrote this skin's mask with every pixel in region 1, keeping each part's surface (glove_detail) or one surface everywhere (glove_whole).
+- `std::snprintf(transform, sizeof(transform), "center .5 .5 scale %s %s rotate %s translate %s %s",`: The paint-kit keys above may already be folded into this transform by the time the composite is created (game VMTs carry both), so keep it consistent. Only the transform can scale the two axes differently ($patternscale is one number).
+- `if (mode == 0 || mode == 2 || mode == 4) ApplyPasses(kv, overlay.passes, static_cast<char>('0' + mode));`: Per-pass keys last: they may replace keys set above (e.g. the masks pass's $materialmask).
+- `bool TintComposite(void* kv) noexcept`: -> true for a glove composite
+- `const char* mask = StringValue(FindChild(kv, system, "$materialmask"));`: Glove composites only: their mask lives in customization/glove_<type>/...
+- `void* paletteKeys[8]{};`: The skin's own colours "r g b|r g b|...", and its pattern: the region the pattern replaces, the palette slots that colour the pattern's channels, and whether the pattern is a full-colour texture the palette cannot tint ($custompaintjob).
+- `Colors own{};`: the colours the glove ends up with
+- `if (cleanGloves)`: Clean gloves: factory new, no grunge/grime/dirt/curvature wear (docs/glove_detail_normals_re.md Q3). $wearexponent stays 1: pow(0, 0) would be full wear. $damagelevels* are left alone.
+- `else if (name != nullptr && kv != nullptr && std::strncmp(name, "cs_custom_material_", 19) == 0)`: The glove's own material (materialsystem copies the glove's KeyValues into cs_custom_material_N after compositing): the equipped skin's "m" pass keys (CS2 shine). Recognised by a glove texture path.
+- `out = base[index - 1];`: numbers are the TValue itself (8 bytes)
+- `int __cdecl NativeGloveRefresh(void* luaState) noexcept`: docs/glove_stale_material_re.md: the first-person glove material is deduped by materialsystem on (size, format, param, srgb byte ct+0x220, glove def/kit/seed/wear); our tint isn't in that key, so a rebuild hands back the old composite. Flip the srgb byte of every glove composite still alive so both caches miss, then rebuild the viewmodel's arm attachments so the glove asks for a new one (which goes through CreateMaterialHook).
+- `const auto invalidate = [](std::uint8_t** composites, int count) {`: Only pointers found in a live list are touched (a recorded one may be freed by now).
+- `composites[j][0x220] ^= 0x02;`: srgb byte, in both cache keys: never matches 0/1 again
+- `std::uint8_t* generator = (*reinterpret_cast<GetMgrFn**>(materialSystem))[153](materialSystem);`: Composites no live material owns stay cached in the generator (GetCompositeTexture) too.
+- `const std::uint32_t handle = At<std::uint32_t>(player, 0x3308);`: m_hViewModel[0]
+- `removeArms(viewmodel);`: every attachment, orphans of earlier wearables too
+- `updateArms(viewmodel);`: glove + sleeves again; the glove asks for a fresh first-person composite
+- `std::string PacksDir() noexcept`: <CS:GO folder>\madrilla_packs\ (absolute, so it does not depend on the game's working directory)
+- `std::mutex packsLock;`: Full paths of the mounted packs in mount order; the last one is at the head of the search path. Written on the game thread, read by the debug server too.
+- `std::string ResolveLocked(std::string gamePath)`: Name of the mounted pack the game reads `game_path` ("models/x.mdl") from, or "" (the game's own files). Caller holds packs_lock.
+- `constexpr const char FORCED_SLEEVE[] =`: skeet.bin 0x433467CA calls *(client arm-config lookup at 0x4346D64C), then preloads config+8 (gloves) and config+12 (sleeves). client.dll+0x4364D0 selects one of 77 five-pointer rows at +0xDB76A0. Override the shared rows so both skeet's agent changer and the game's subsequent rebuild agree.
+- `bool ApplySleeveOverrideLocked() noexcept`: Called on the game thread with packs_lock held. Model cache lifetime remains unchanged: changing the selected pack itself still requires a new map.
+- `const std::string addon = PacksDir() +`: MIGI may mount the watch without the Lua pack selector.
+- `static constexpr std::uint8_t LOOKUP[]{ 0x53, 0x8B, 0xD9, 0x56, 0x57, 0x85, 0xDB };`: Validate the lookup and table before writing build-specific addresses.
+- `armConfigs[i].sleeve = active && !*saved.alternateSleeve ? FORCED_SLEEVE : saved.sleeve;`: Anarchist uses the alternate sleeve slot; avoid adding a duplicate.
+- `using AddSearchPathFn = void(__thiscall*)(void*, const char*, const char*, int);`: IFileSystem (VFileSystem017): 11 AddSearchPath(path, pathID, SearchPathAdd_t), 12 RemoveSearchPath(path, pathID)
+- `if (name.empty() || name.find_first_of("\\/:") != std::string::npos || name.find("..") != std::string::npos)`: folder names only: nothing that climbs out of madrilla_packs
+- `reinterpret_cast<AddSearchPathFn>(vt[11])(fs, mounted.back().c_str(), "GAME", 1);`: PATH_ADD_TO_HEAD
+- `int __cdecl NativeGloveHd(void* luaState) noexcept`: Lua: skeetsdk.glove_hd(exponent) / skeetsdk.glove_hd() -> nil, or an error message. CEconItemView::UpdateGeneratedMaterial's wearable branch (client.dll+0x71970C) composites gloves with the size exponent in edi (9 = 512 from C_EconEntity::UpdateCustomMaterials); materialsystem shifts it by mat_picmip. The 7 bytes there are "mov ecx,esi; call GetStaticData" whose result is unused, so they become "mov edi,exponent; mov ecx,esi" (docs/glove_composite_size_re.md). Gloves only, every player's while patched; no exponent restores the original bytes.
+- `static constexpr std::uint8_t ORIGINAL[7]{ 0x8B, 0xCE, 0xE8, 0, 0, 0, 0 };`: call rel32 kept from the file
+- `void UnlockReloadCommand() noexcept`: Lets scripts run the reload with client.exec: the engine then runs it from its command queue, outside any Lua call. Calling the handler from inside a Lua C function re-entered Lua while the arm materials were rebuilt and crashed LuaJIT's error unwinder.
+- `At<int>(command, COMMAND_FLAGS) &= ~FCVAR_CHEAT_DEVONLY;`: .data, already writable
+- `try`: Earlier sessions' overlay/normal textures: names are per session now, so they are never reused.
+- `int __cdecl NativeGloveBrowsePng(void*) noexcept`: ponytail: the dialog thread is detached; unloading the DLL while it is open crashes on return.
+- `static std::map<std::string, std::string> lastCached;`: Bakes are cached on disk by kit and placement (glove_cs2c_*, which the startup sweep keeps): a saved CS2 overlay re-applied at script load is a file lookup, not a multi-second bake on the game thread (those stalls preceded client.dll crashes). Pixels per name never change, so reusing a name is safe.
+- `static std::map<std::string, std::string> lastCached;`: prefix -> its newest cached albedo (older ones deleted)
+- `struct Kit_t`: The kit's inputs stay decoded while its placement is being changed (Lua thread only).
+- `const std::string normalPath = normal.empty() ? std::string() : cacheNormal;`: Normal first: the albedo's existence is what marks the cache entry complete.
+- `std::lock_guard lock(tintLock);`: Same image: only the placement changed, keep the decoded pixels.
+- `const auto exists = [](const char* file) {`: Only checked here; the pixels are decoded by the first composite that uses them (LoadOverlayImages).
+- `auto** system = *static_cast<void***>(materialSystem);`: IMaterialSystem: 86 FirstMaterial, 87 NextMaterial, 88 InvalidMaterial, 89 GetMaterial. IMaterial: 0 GetName, 1 GetTextureGroupName, 27 AlphaModulate, 28 ColorModulate.
+- `reinterpret_cast<PushNumberFn>(0x4343525Fu)(luaState, count);`: lua_pushnumber
+
+## `skeet\glove_tint.hpp`
+
+- `bool Install() noexcept;`: Recolours parts of a glove skin while keeping its pattern. Glove skins are composited at runtime from a "customcharacter" material whose $palettecolor1..8 colour the regions of the glove's material mask (and, through $patterncolorindices, the channels of a skin's $pattern texture); the compositing material is created through IMaterialSystem::CreateMaterial (slot 83) as "compositing_material_N", and the hook replaces those palette colours. Hooks materialsystem.dll (not the cheat image), so it can be installed any time.
+- `int __cdecl NativeGloveTint(void* luaState) noexcept;`: Lua: skeetsdk.glove_tint(skin, index, r, g, b) skin: the key glove_current returns; index: palette colour 1..8; r, g, b: 0..255, the colour that replaces the skin's own. Without r, g, b the slot goes back to the skin's colour.
+- `int __cdecl NativeGloveCurrent(void* luaState) noexcept;`: Lua: skeetsdk.glove_current() -> folder, mask, skin, palette, pattern, size of the glove the game built last (the equipped glove skin), or nothing yet: folder  "glove_slick"; mask "material_mask2" (skins of one glove use different region layouts) skin    "glove_slick/material_mask2#1A2B3C4D", identifies the skin (its own palette and pattern) palette the skin's own colours, "r g b|r g b|..." for palette slots 1..8 size    the composite's resolution in px ("512", "2048" with HD gloves), as a string pattern "" or "replaced region|c1 c2 c3 c4|full colour": the mask region the pattern covers, the palette slots colouring its channels (0 = none), 1 if it is a full-colour texture
+- `int __cdecl NativeGloveOverlay(void* luaState) noexcept;`: Lua: skeetsdk.glove_overlay(skin, png_path, region [, repeats, rotation, opacity, whole, offset_x, offset_y, keep_detail, brightness, mask, repeats_y, base, normal_png, passes]) (passes: "<pass>\t$key\tvalue\n..." lines, pass 0/2/4 = that composite's $compositemode, m = the glove's cs_custom_material; normal_png: a tangent-space normal map in the glove's UV layout that replaces the glove's normal map via the composite's $bumpmap; base: "$key\tvalue\n..." written before the overlay's own keys, a template skin's detail/AO/grunge so the equipped skin's do not show; repeats_y: the pattern's repeats down the UV map when it differs from repeats across, 0/absent = same; keep_detail, default 1: whole-glove parts keep their own surface/shading; brightness 0..200 %, default 100, scales the image's colours; mask: a material path that replaces the skin's $materialmask, e.g. a CS2 port's from tools/port_cs2_glove.py). A relative png_path is under the game folder (csgo.exe's). -> nil, or an error message. offset_x/y shift the image in UV units (0..1). whole = 1 covers the whole glove instead of one region (needs tools/whole_glove_masks.py's masks), laid flat over the back of the hand when tools/glove_projection_maps.py's map for the glove exists (repeats/rotation/offset then act on that plane). Paints a PNG over palette region `region` (1..8) of the skin as the composite's full-colour $pattern, repeated `repeats` times across the UV map (default 1), rotated `rotation` degrees, at `opacity` 0..100 % (transparent pixels and the rest show the region's colour). The PNG is written as a VTF under csgo/materials/madrillasense/; calling again with the same path only changes the placement. Without png_path the overlay is removed.
+- `int __cdecl NativeGloveCs2Pattern(void* luaState) noexcept;`: Lua: skeetsdk.glove_cs2_pattern(prefix, offset_x, offset_y, rotation) -> albedo_path, normal_path ("" when the kit has no emboss: keep its own normal map), or an error message alone. A CS2 port with its pattern at that placement (CS2 rolls it from the glove's paint seed): prefix = the catalogue's cs2.prefix (tools/port_cs2_gloves.py's <kit>_cs2 inputs), offset in pattern UV units, rotation in degrees. The images are for glove_overlay.
+- `int __cdecl NativeWorldColor(void* luaState) noexcept;`: Lua: skeetsdk.world_color(texture_group, r, g, b, a) -> materials changed. Colour/alpha-modulates (0..1) every loaded material whose texture group starts with `texture_group` ("World textures", "StaticProp textures", "SkyBox textures"). Lasts until the materials reload (map change): call it again on a new map.
+- `int __cdecl NativeGloveBrowsePng(void* luaState) noexcept;`: Lua: skeetsdk.glove_browse_png() opens a Windows file dialog (own thread, the game keeps running); skeetsdk.glove_browsed_png() -> the chosen file once, or nothing yet / cancelled.
+- `int __cdecl NativePasteText(void* luaState) noexcept;`: Lua: skeetsdk.paste_text() types the clipboard's text into the game window (WM_CHAR per character), so the focused menu textbox receives it; gamesense textboxes ignore Ctrl+V.
+- `int __cdecl NativeGloveHd(void* luaState) noexcept;`: Lua: skeetsdk.glove_hd(exponent) composites gloves built from now on at 2^exponent >> mat_picmip (11 = 2048 on high texture detail) instead of 512; skeetsdk.glove_hd() puts the game's code back. Patches client.dll (every player's gloves while on). -> nil, or an error message.
+- `int __cdecl NativeGloveClean(void* luaState) noexcept;`: Lua: skeetsdk.glove_clean(1 / 0): gloves built from now on drop CS:GO's grunge, grime and wear (factory new).
+- `int __cdecl NativeGloveRefresh(void* luaState) noexcept;`: Lua: skeetsdk.glove_refresh(local player index): makes the first-person glove rebuild with the current tint (the game otherwise reuses the old composite). Main thread, player alive with a weapon.
+- `int __cdecl NativeModelPacks(void* luaState) noexcept;`: Model packs: folders in <CS:GO>\madrilla_packs\ laid out like the game's files (models\, materials\, ...), e.g. MIGI P_ addons. Done in C++ because Lua ffi vtable calls crashed this LuaJIT (fault in err_unwind). Lua: skeetsdk.model_packs() -> "name|name|..." of the folders there.
+- `int __cdecl NativeModelPacksMount(void* luaState) noexcept;`: Lua: skeetsdk.model_packs_mount("name|name") unmounts the previous set and mounts these at the head of the GAME search path (files there win over the game's; with a clash the later name wins); no argument unmounts all.
+- `int __cdecl NativeModelPacksResolve(void* luaState) noexcept;`: Lua: skeetsdk.model_packs_resolve("models/x.mdl") -> name of the mounted pack the game reads that file from, or nil (the game's own files). Checks the pack folders on disk in search-path order.
+- `std::string ModelPacksReport(const std::string& gamePath);`: Debug server: mounted packs (highest priority first) and, with a game path, where that file resolves.
+- The glove is rebuilt with the console command mat_reloadwearablecustommaterials. Install() clears its cheat/dev-only flags so scripts can run it with client.exec (queued, game thread).
+
+## `skeet\grenade_camera.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `constexpr std::uintptr_t DRAW_SIM_RUN_CALL = 0x433BB1B8u;`: ---- skeet's own throw prediction (docs/skeet_grenades_re.md, "Local prediction: world landing point") ---- grenade_draw_big re-simulates the held throw every frame on a stack object and only keeps screen points. Its one call to grenade_sim_run is redirected here: after the run the object's +0x2C is the landing point.
+- `constexpr std::uintptr_t DRAW_SIM_RUN_CALL = 0x433BB1B8u;`: E8 rel32 -> grenade_sim_run
+- `constexpr std::uintptr_t GRENADE_SIM_RUN = 0x43369342u;`: __thiscall, no arguments
+- `constexpr ULONGLONG LANDING_FRESH_MS = 150;`: skeet draws every frame; older = its trajectory is not drawn
+- `constexpr std::uintptr_t DRAW_RECORD_SLOT = 0x4346F6D4u;`: The draw object's record callback (derived vtable 0x4346F6D0, slot 1) runs once per simulated tick with the world position at +0x2C, then projects it; our slot copies the point first. It runs before grenade_sim_run.
+- `constexpr std::uintptr_t DRAW_RECORD_POINT = 0x43396CE8u;`: __thiscall, no arguments
+- `std::vector<Vec_t> building, lastPath;`: the path being recorded / the last finished one
+- `if (landing.id == HEGRENADE) landing.position.z += 1.f;`: as skeet's draw
+- `Vec_t shownOrigin{};`: The camera pose of the last rendered frame, for projecting the path into the box.
+- `constexpr unsigned MASK_SOLID = 0x200400B;`: ---- traces (camera placement) ----
+- `constexpr std::size_t TRACE_RAY_SLOT = 5;`: EngineTraceClient004
+- `Ray_t(Vec_t from, Vec_t to, float half) : Ray_t(from, to) { extents = { half, half, half, 0.f }; isRay = false`: centred box
+- `struct SkipFilter_t`: ITraceFilter
+- `virtual int GetTraceType() { return 1; }`: world only: the camera shouldn't snap to players
+- `struct WorldAndPropsFilter_t`: World and entities (doors, props), but not players.
+- `struct WorldAndPropsFilter_t`: ITraceFilter
+- `const int index = Slot<int(__thiscall*)(void*)>(networkable, 10)(networkable);`: EntIndex
+- `constexpr const char* SIG_VIEW_RENDER = "A1 ? ? ? ? B9 ? ? ? ? C7 05 ? ? ? ? ? ? ? ? FF 10";`: ---- the camera (docs/grenade_camera_re.md) ----
+- `constexpr const char* SIG_VIEW_RENDER = "A1 ? ? ? ? B9 ? ? ? ? C7 05 ? ? ? ? ? ? ? ? FF 10";`: client.dll, CHLClient::Init
+- `bool CameraFor(Vec_t& origin, Angle_t& angles) noexcept`: Camera behind the landing point (as seen from you) and above it, pulled in if a wall is in the way.
+- `const bool rendered = show && CameraFor(origin, angles);`: no landing point: nothing to show (the RT is stale)
+- `std::memcpy(cam, view, SETUP_SIZE);`: start from the real view, then make it ours
+- `cam[SETUP_FLAGS] &= ~(0x02 | 0x04 | 0x08);`: not a subrect, no bloom / tonemap, no depth of field
+- `originalRenderView(self, cam, cam, 0x23 , 4 );`: hud = our setup too: RenderView pushes its 2D view from it even with the HUD off
+- `originalRenderView(self, cam, cam, 0x23 , 4 );`: clear colour, depth, stencil
+- `originalRenderView(self, cam, cam, 0x23 , 4 );`: no monitors, HUD or viewmodel
+- `++depth;`: the game's own nested RenderView calls must not render the camera again
+- `bool WriteMaterial() noexcept`: UnlitGeneric showing the render target, as a loose VMT (no KeyValues needed): $basetexture resolves the RT by name.
+- `materialSystem, RT_NAME, RT_SIZE, RT_SIZE, 0 , 12 , 1 , 0xC , 0);`: no size change
+- `materialSystem, RT_NAME, RT_SIZE, RT_SIZE, 0 , 12 , 1 , 0xC , 0);`: BGRA8888
+- `materialSystem, RT_NAME, RT_SIZE, RT_SIZE, 0 , 12 , 1 , 0xC , 0);`: own depth
+- `materialSystem, RT_NAME, RT_SIZE, RT_SIZE, 0 , 12 , 1 , 0xC , 0);`: clamp s, t
+- `void** vtable = *static_cast<void***>(viewRender);`: swapped in the vtable the object uses now, so any hook already there stays in the chain
+- `vtable[VIEW_RENDER_RENDER_VIEW] = reinterpret_cast<void*>(&RenderViewHook);`: ponytail: never unhooked, like the DLL
+- `bool ReadNumber(void* luaState, int index, double& out) noexcept`: as player_preview.cpp
+- `auto* slot = reinterpret_cast<std::uintptr_t*>(DRAW_RECORD_SLOT);`: the path; the landing point works without it
+- `const float halfFov = std::tan(CAM_FOV * 0.5f * PI / 180.f);`: aspect 1: same both ways
+- `if (z < 1.f) { out += "-;"; continue; }`: behind the camera: breaks the line
+- `int __cdecl NativeSnapToCorner(void* luaState) noexcept`: Snaps a point to the nearest corner around it, as a grenade (2 u hull) resting in it. Rays every 10 deg at the point's height find the walls (hull traces, so each hit is already where the grenade's centre would stop); the nearest wall and the nearest one facing at least 30 deg differently are intersected; then dropped to the floor.
+- `if (tr.startSolid || tr.fraction >= 1.f || std::fabs(tr.normal.z) > 0.3f) continue;`: no wall that way
+- `const float d1 = first->nx * first->at.x + first->ny * first->at.y, d2 = second->nx * second->at.x + second->n`: n . p = n . hit for both walls (the hits are hull centres, so this is where the grenade fits)
+- `corner = corner + Vec_t{ (first->nx + second->nx) * 0.05f, (first->ny + second->ny) * 0.05f, 0.f };`: a hair off both walls
+
+## `skeet\grenade_camera.hpp`
+
+- `struct Landing_t`: Where the grenade you hold will land, taken from skeet's own trajectory prediction: grenade_draw_big re-simulates the throw every frame (docs/skeet_grenades_re.md, "Local prediction: world landing point"), and its call to grenade_sim_run is redirected so the landing point is copied out after the run. Needs skeet's grenade trajectory visual on (that is what runs the prediction).
+- `Rage::Engine::Vec_t position;`: where it stops / detonates (HE: + 1 z, as skeet draws it)
+- `int id = 0;`: weapon id: 43 flash, 44 HE, 45 smoke, 46 molotov, 47 decoy, 48 incendiary
+- `bool Install() noexcept;`: Patches the call inside the CRC-checked range: call BEFORE skeet_t::extra(), like ui_tabs / menu_anim.
+- `bool LandingPoint(Landing_t& out) noexcept;`: Game thread. False unless skeet predicted the local player's throw within the last 150 ms.
+- `int __cdecl NativeGrenadeLanding(void* luaState) noexcept;`: Picture-in-picture camera on the landing point: IViewRender::RenderView (slot 6) is hooked; the camera is rendered into a 256x256 render target before the main view and drawn on screen after it (docs/grenade_camera_re.md). Lua: skeetsdk.grenade_landing() -> x, y, z, weapon id (nothing when skeet has no landing point for you) Lua: skeetsdk.grenade_camera(x, y, size) -> showing 1 / 0, why not Call every frame while the camera should show (hidden 200 ms after the last call). x, y: top-left corner in screen pixels; size: shown size in pixels (the render itself is 256x256). Lua: skeetsdk.grenade_camera_path() -> "u v;u v;..." skeet's predicted path (world points from its record callback, plus the landing point) projected into the camera box of the last frame, 0..1 from its top-left; "-" for a point behind the camera. Nothing when there is no current path.
+- `int __cdecl NativeSnapToCorner(void* luaState) noexcept;`: Lua: skeetsdk.snap_to_corner(x, y, z) -> x, y, z where a grenade would rest in the nearest corner (walls and props such as closed doors, not players, within 96 u), or a string saying why not.
+
+## `skeet\hang_watch.cpp`
+
+- `constexpr DWORD PING_TIMEOUT_MS = 1000;`: one ping
+- `constexpr int HUNG_AFTER_PINGS = 5;`: ~5 s without an answer = a freeze
+- `constexpr int STACK_WORDS = 1024;`: how far up each stack to look for return addresses
+- `constexpr int MAX_FRAMES = 40;`: addresses listed per thread
+- `constexpr int MAX_CRASHES = 10;`: access violations logged per session
+- `std::string Describe(std::uintptr_t address)`: "module+0x1234" for an address in a loaded module or skeet's mapped image, "" otherwise.
+- `struct Snapshot_t { DWORD id; CONTEXT context; std::uintptr_t stack[STACK_WORDS]; int words; };`: A thread's registers and the top of its stack, copied while it is suspended. The copy step must not allocate or take a lock (the suspended thread could hold the heap or loader lock): plain reads only.
+- `void WriteThread(FILE* file, const Snapshot_t& snap)`: The instruction pointer, then every stack word that points into code (likely return addresses), newest first.
+- `void DumpAllThreads(const char* what, DWORD guiThread)`: Every thread of the game except this one: suspended just long enough to copy its registers and stack.
+- `static Snapshot_t snap;`: 4 KB of stack copy: not on the watchdog's own stack
+- `for (int pass = 0; pass < 2; ++pass)`: The window's thread first: that is the one a freeze is about.
+- `ResumeThread(thread);`: before anything that formats or allocates
+- `void LogStuckThread(DWORD threadId)`: A freeze that does not end (the game then gets closed and nothing else is logged): the window thread's registers and a KeyValues sibling walk from ecx (server.dll's items_game merge loops on a circular m_pPeer list, +0x1C).
+- `DWORD WINAPI WatchThread(LPVOID)`: No madrilla_hang.dmp: MiniDumpWriteDump on our own process suspends every other thread and can deadlock on a lock one of them holds. It did during a slow startup: the game stayed frozen with a 0-byte dump. The stacks above are the hang report; take a dump from outside (Task Manager) if one is needed.
+- `logged = true;`: once per freeze; again after it answers
+- `const bool fatal = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_STACK_OVERFLOW || code == 0xC000037`: Access violations, plus the other faults that end the game without one (a crash on a config load left no trace in this log).
+- `const bool fatal = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_STACK_OVERFLOW || code == 0xC000037`: heap corruption
+- `return EXCEPTION_CONTINUE_SEARCH;`: only logs: whoever handles it still does
+- `void LogHere(const char* what, EXCEPTION_POINTERS* info = nullptr) noexcept`: Ways the game dies without an access violation (a config load crashed it with nothing in this log): std::terminate (a throw through noexcept), abort, a CRT invalid parameter, and ExitProcess. Each logs the calling thread's stack and writes madrilla_crash.dmp next to the log.
+- `LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;`: Steam's crash handler (writes Steam\dumps)
+- `struct ExitLogger_t { ~ExitLogger_t() { LogHere("process exit (ExitProcess)"); } } exitLogger;`: Static destructors run on ExitProcess (not TerminateProcess): logs who ended the game. A normal quit logs too; one right after a config load is the crash.
+- `bool Hotpatch(const char* module, const char* name, void* hook, void** original, std::string& report)`: skeet.bin can end the game with a direct ZwTerminateProcess (8 call sites: its own checks), and the game with TerminateProcess / ExitProcess: none of those raise anything the handlers above see. 5-byte inline hooks: the target's first instruction(s) go to a trampoline that jumps back after them. Only on a prologue we know (`mov eax, imm32` syscall stub, or `mov edi,edi; push ebp; mov ebp,esp`); anything else (already patched by another tool) is skipped and reported.
+- `using NtTerminateFn = LONG(NTAPI*)(HANDLE, LONG);`: The ways the game can end itself without an exception: each logs its caller's stack first.
+- `void LuaTopString(char* out, std::size_t size) noexcept`: LuaJIT ends the game with exit(1) on an error no pcall catches (e.g. one thrown inside an ffi callback): its message is still the top value of the cheat's Lua state. Plain reads under SEH; "" if anything is off.
+- `void** slot = reinterpret_cast<void**(__cdecl*)()>(0x433CBCBBu)();`: skeet lua_slot() -> &lua_State*
+- `void LuaBadCallback(char* out, std::size_t size) noexcept`: LuaJIT's "bad callback" exit (lj_ccallback_enter 0x4343478F -> exit(1) at 0x434347FC): an ffi callback was entered while a trace was running (g->jit_base, g+0xE0, set). Then L->top is stale and the top value is junk, but jit_base is the compiled function's frame base: the function is at base-1 (x86, no FR2), its GCproto right below its bytecode (GCfuncL->pc +0x10, sizeof(GCproto) 0x40), chunkname GCstr* at +0x28 (text at +0x10), firstline at +0x2C. That names the script that has to jit.off the function calling into C.
+- `if (fn == nullptr || fn[6] != 0)`: ffid 0 = Lua function
+- `AddVectoredExceptionHandler(0, &CrashHandler);`: called after earlier handlers; it only logs
+
+## `skeet\hang_watch.hpp`
+
+- `void Start() noexcept;`: Self-diagnosis without a debugger. A background thread pings the game window every second; after ~5 s with no answer it suspends each game thread for a moment and writes its instruction pointer and the code addresses on its stack (module+offset, skeet.bin+offset for the mapped cheat) to madrilla_hang.log next to csgo.exe, once per freeze. Access violations (first 10 per session) are logged the same way; the handler only logs, it never handles them. Map loads block the window too, so a loading screen can leave an entry.
+
+## `skeet\inventory.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `namespace skeetsdk::Inventory`: client.dll of the final 2023 CS:GO (checked against csgo\bin\client.dll; Oversee / Osiris signatures): CCSInventoryManager: static object, "C7 05 <obj> <vtable>"; slot 20 EquipItemInLoadout(team, slot, u64 id, swap) (__thiscall, retn 0x14), slot 23 GetLocalPlayerInventory = [this+0x38300]. CPlayerInventory: +0x08 owner SOID {u64 steam id, u32 type, u32}, +0xB4 CGCClientSharedObjectCache* (RTTI-checked live); slots 0/1/2 SOCreated/SOUpdated/SODestroyed(SOID, CSharedObject*, event 4 = incremental). CEconItem (0x6E41C0 factory): +0x08 u64 id, +0x10 u64 original id, +0x1C account, +0x20 inventory position, +0x24 u16 def index, +0x26 u16 {origin:5, quality:4, level:2, rarity:4}.
+- `constexpr std::uintptr_t LUA_TYPE_ADDRESS = 0x4343654Au;`: Lua C API in the mapped cheat image (same addresses ui_tabs / glove_tint / rage_hooks use).
+- `constexpr std::uintptr_t CFG_LIST_HEAD = 0x434798BCu;`: skeet's cfg (docs/skeet_skins_re.md): cfg_find_var(ecx = hash) -> node, value at node + 0x10.
+- `constexpr std::uintptr_t CFG_LIST_HEAD = 0x434798BCu;`: the circular list cfg_find_var (0x433E7F74) walks
+- `constexpr std::uint32_t CFG_WEAPON_SKINS = 0xB6218FECu;`: 65 x 16-byte entries, +0 = enabled
+- `constexpr std::uint32_t CFG_KNIFE[2] = { 0xD347BC87u, 0xD4F2A320u }, CFG_KNIFE_MODEL[2] = { 0xE0BDA969u, 0xB3C`: Per team, [0] = T, [1] = CT: knife override (bool), knife model (combo index), glove override (bool), glove model (item def), glove skin (paint kit).
+- `constexpr std::uint32_t CFG_AGENT[2] = { 0x191A5A61u, 0x6CAF4832u }, CFG_AGENT_INDEX[2] = { 0x3EB3F20Bu, 0x819`: Agent changer on (u8) / index (i32) per team; the index is into skeet's per-team list of agent model paths (vector of 16-byte {begin, end, cap, 0} char buffers), built from the item schema in def order.
+- `constexpr int CFG_KNIFE_ENTRY[2] = { 59, 42 };`: weapon entry holding the knife's paint (weapon_knife_t / weapon_knife)
+- `constexpr int CFG_KNIFE_DEFS[] = { 500, 505, 506, 507, 508, 509, 512, 514, 515, 516, 517, 518, 519, 520, 521, `: skeet's knife combo order (19 knives).
+- `constexpr std::uintptr_t CFG_WEAR_K1 = 0x43470514u, CFG_WEAR_K2 = 0x4346F908u, CFG_WEAR_K3 = 0x4347275Cu;`: skeet's wear = max(k1 - quality * k2, k3) (skins_apply_weapons, 0x4339D965..).
+- `constexpr std::size_t INVENTORY_OWNER = 0x08, INVENTORY_SOC = 0xB4;`: legacy client: SO cache at +0xB4 (Oversee: +0x90)
+- `constexpr std::uint64_t FIRST_ITEM_ID = 1000000000000ull;`: above real ids, exact in a Lua double
+- `std::string stickers;`: "id,id,id,id" (0 = none), weapons
+- `std::string model;`: agents: the player model
+- `bool fromCfg = false;`: mirrors skeet's skin changer, which renders it: only shown in the inventory
+- `std::map<std::pair<int, int>, std::uint64_t> equipped;`: (team, slot) -> our item
+- `int musicId, coinRank;`: DT_CSPlayerResource arrays, indexed by player
+- `void* gloveWearable = nullptr;`: the CEconWearable this module created (released when gloves are unequipped)
+- `int PrecachedModel(const char* path) noexcept`: Agents: models outside the map's precache list are added to it first.
+- `void ApplyResource(void* local) noexcept`: Music kit and flair (pin / coin) show through the player resource, which the server networks per player.
+- `if (void* viewModel = engine::EntityFromHandle(At<std::uint32_t>(local, off.viewModel)))`: The view model and the held knife's world model show the knife's model.
+- `std::map<std::string, std::uint64_t> cfgItems;`: skeet's SKINS config, mirrored as inventory items: every enabled weapon skin, and per team the overridden knife (with its skin) and gloves, which are also equipped in that team's loadout.
+- `std::map<std::string, std::uint64_t> cfgItems;`: spec key -> our item
+- `std::uint64_t cfgEquipped[2][3] = {};`: [T/CT][knife/gloves/agent] -> item the sync equipped
+- `int AgentDef(const std::string& model) noexcept`: Agent item def for a player model, from items_game.txt (entries two tabs in: \t\t"<def>").
+- `if (text.empty()) text = " ";`: missing: don't retry every sync
+- `std::uint8_t* FindCfg(std::uint32_t hash) noexcept`: cfg_find_var's own walk (head 0x434798BC, next at +0, hash at +8), but stopping on a null link instead of crashing on it: the list is briefly broken while skeet loads a config.
+- `void SyncFromCfgUnsafe()`: Not noexcept: SyncFromCfg below catches whatever a config read mid-load throws or faults on.
+- `item.rarity = IsKnife(item.def) || GloveModel(item.def) || !item.model.empty() ? 6 : 4;`: ponytail: no per-paint-kit rarity here (it is in items_game); knives/gloves/agents covert, the rest one colour.
+- `static std::string lastRead;`: Act only on a config that read the same twice in a row: while skeet loads one, its values (and list) change under us, and syncing a half-loaded config removed and re-equipped items mid-load.
+- `void SyncFromCfg() noexcept`: A config read mid-load can follow a freed node: skip that sync instead of crashing the game.
+- `void AllowFfiCalls()`: skeet's LuaJIT only lets ffi call addresses whose 128 KB page bit is set in its RTL_BITMAP (0x4346D638, bit = addr >> 17). Lua that hooks FSN through the vtable (daz-yaw) calls the slot's old value, which is this hook: without our pages whitelisted LuaJIT throws inside the ffi callback and exits the game.
+- `if (void* inventory = LocalInventory(); inventory && slot != SLOT_MUSIC && slot != SLOT_FLAIR)`: As Oversee: equip the slot's default item first (what the GC is told), refresh the item that was in the slot, then equip the fake item locally. The GC's answer to the default equip is neutralised in SoUpdatedHook so it does not take the slot back.
+- `if (void* inventory = LocalInventory(); inventory && slot != SLOT_MUSIC && slot != SLOT_FLAIR)`: these have no default item
+- `int RemapSequence(int def, int sequence) noexcept`: Knife sequences: the server plays the default knife's sequence numbers; other knife models order them differently.
+- `case 515:`: butterfly
+- `case 512:`: falchion
+- `case 516:`: shadow daggers
+- `case 514:`: bowie
+- `case 517: case 518: case 519: case 521: case 525:`: paracord, survival, ursus, nomad, skeleton
+- `case 522: return sequence == 12 ? pick(12, 13) : sequence;`: stiletto
+- `case 523: return sequence == 12 ? pick(14, 15) : sequence;`: talon
+- `if (def >= 500 && IsKnife(def) && items.count(id))`: only knives this module swapped
+- `int& sequence = *reinterpret_cast<int*>(const_cast<std::uint8_t*>(static_cast<const std::uint8_t*>(data)) + 8)`: CRecvProxyData::m_Value
+- `*sequenceProxy = reinterpret_cast<void*>(&SequenceProxy);`: RecvTables are in writable .data
+- `std::string strings[2];`: stickers (8), model (9)
+- `namespace`: the anonymous namespace again: the sync and the Lua natives share these
+- `At<std::uint32_t>(econ, 0x20) = static_cast<std::uint32_t>(id - FIRST_ITEM_ID + 1);`: backpack position, acknowledged
+- `SetAttribute(econ, 166, &item.paint);`: music definition id
+- `int __cdecl NativeAgentSet(void* luaState) noexcept`: skeetsdk.agent_set(team, model): skeet's Agent changer for team 2 (T) / 3 (CT) on with the entry of its list whose player model is `model`; model nil = off. Returns true when done (false: no such model in skeet's list).
+- `int __cdecl NativeAgentDef(void* luaState) noexcept`: skeetsdk.agent_def(model) -> the agent item def whose player model is `model` (items_game.txt), 0 if none.
+- `Virtual<bool(__thiscall*)(void*, int, int, std::uint64_t, bool)>(manager, MANAGER_EQUIP)(`: Through the vtable, i.e. EquipHook, the same path as equipping in the game's loadout.
+
+## `skeet\inventory.hpp`
+
+- `bool Install() noexcept;`: Client-side inventory changer: fake CEconItems in the local GC SO cache, so they show in the Panorama inventory/loadout and can be equipped there; equipped ones are applied to the local player's weapons, knife and gloves (item IDs point at the fake items, so the game renders their paint kit, wear, seed, StatTrak and name tag itself). skeet's SKINS tab stays the UI: its config (enabled weapon skins, knife and glove overrides per team) is mirrored as inventory items every 500 ms, knife and gloves equipped in the loadout; skeet keeps rendering those itself (docs/skeet_skins_re.md). Hooks client.dll vtables (FrameStageNotify, CCSInventoryManager::EquipItemInLoadout, the local CPlayerInventory's SOUpdated) and DT_BaseViewModel.m_nSequence's proxy; outside the CRC range.
+- `int __cdecl NativeReady(void* luaState) noexcept;`: Lua (skeetsdk table): inventory_ready() -> true once the GC inventory exists (items can be added) inventory_add(def, paint, wear, seed, stattrak, name, rarity, stickers, model) -> item id, or nil + error stattrak < 0 = none; name "" = no name tag; rarity 0..7 (the colour in the inventory); music kits: def 1314, paint = music definition id; stickers "id,id,id,id" (weapons, 0 = empty slot); model: an agent's player model (agents are applied to the local player while equipped) inventory_remove(id) inventory_equip(id, team, slot): equips through the game (team 2 T / 3 CT, loadout slot index) inventory_items() -> "id\tdef\tpaint\twear\tseed\tstattrak\trarity\tname\tteam:slot,...\tstickers\tmodel\n" per item
+- `int __cdecl NativeAgentSet(void* luaState) noexcept;`: skeetsdk.agent_set(team, model) -> 1 / 0: drives skeet's Agent changer (team 2 T / 3 CT; model = player model path from skeet's list, nil = off), so scripts pick agents through skeet instead of fighting it over m_nModelIndex.
+- `int __cdecl NativeAgentDef(void* luaState) noexcept;`: skeetsdk.agent_def(model) -> agent item def for a player model path (0 if none).
+
+## `skeet\jit_lib.cpp`
+
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `constexpr std::size_t STATE_GLOBAL_OFFSET = 0x08;`: LuaJIT internals (verified in the image).
+- `constexpr std::size_t STATE_GLOBAL_OFFSET = 0x08;`: lua_State -> global_State
+- `constexpr std::size_t JIT_FLAGS_OFFSET = 0x1E4;`: J->flags, from global_State
+- `constexpr std::size_t JIT_PARAM_OFFSET = 0x788;`: J->param[], from global_State
+- `constexpr std::uintptr_t INIT_HOTCOUNT_ADDRESS = 0x4342FADAu;`: lj_dispatch_init_hotcount(global_State*)
+- `constexpr std::uint32_t JIT_F_OPT = 0x00010000u;`: lj_jit.h (2.1): optimization flags and levels, and the parameters in JIT_PARAMDEF order.
+- `constexpr std::uint32_t OPT_LEVEL_1 = OptFlag(0) | OptFlag(1) | OptFlag(2);`: fold cse dce
+- `constexpr std::uint32_t OPT_LEVEL_2 = OPT_LEVEL_1 | OptFlag(5) | OptFlag(6);`: + narrow loop
+- `| OptFlag(8) | OptFlag(9);`: + fwd dse abc sink fuse
+- `int ReturnTrue(void* luaState) noexcept`: A C function is guaranteed LUA_MINSTACK free slots. lua_State: top at +0x14.
+- `bool SetLevel(std::uint32_t& flags, std::string_view option) noexcept`: jitopt_level: "0" to "3".
+- `bool SetFlag(std::uint32_t& flags, std::string_view option) noexcept`: jitopt_flag: "name", "+name", "-name", "noname", "no-name".
+- `bool SetParam(std::uint8_t* globalState, std::string_view option) noexcept`: jitopt_param: "name=value" with a whole number.
+- `int __cdecl NativeOptStart(void* luaState) noexcept`: skeetsdk._jit_opt_start(...) -> true, or nil and the option that is not understood
+- `constexpr std::uintptr_t LUAJIT_SETMODE_ADDRESS = 0x43432B61u;`: luaJIT_setmode (0x43432B61). skeet's compat module rewires jit.on/off(fn) to switch the whole engine (mode 0), so one script's jit.off(fn) made every script run interpreted (2x Lua, 27x ffi call, 89x ffi read). These do what stock LuaJIT does: only that function (and its children with `recursive`).
+- `if (GET_TYPE(luaState, 1) != LUA_TYPE_FUNCTION) return 0;`: No function (jit.on(), jit.off(true)...): no-op, as skeet does for no arguments; scripts must not turn the shared engine off.
+- `void InstallJitMode(void* luaState) noexcept`: The compat module sets jit.on/off after this first runs, so put ours back on every script load.
+- `GET_FIELD(luaState, -1, "on");`: Already ours: skip, the GC is off while loading so do not allocate closures again.
+- `const bool installed = on->type == -9`: function
+- `&& *reinterpret_cast<const std::uint8_t*>(on->value + 0x06) == 1`: plain C
+- `void InstallWrapper(void* luaState) noexcept`: luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "_jit_opt_start");`: Runs on every load and the GC is off, so do not allocate the closure again every time.
+
+## `skeet\jit_lib.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: The cheat's luaopen_jit (0x434344E2) still runs jit_init and registers jit.on / off / flush / status / attach, but it no longer pushes jit.version / version_num / os / arch and no longer registers jit.opt or jit.util. This puts back: jit.version, jit.version_num, jit.os, jit.arch jit.opt.start(...)   (and require("jit.opt")) Like LuaJIT 2.1's: no arguments resets the optimization flags to the default (-O3); "0" to "3" sets an optimization level; "fold", "+cse", "-dce", "nofwd", ... turn one flag on or off; "hotloop=56", ... set a parameter (maxtrace maxrecord maxirconst maxside maxsnap minstitch hotloop hotexit tryside instunroll loopunroll callunroll recunroll sizemcode maxmcode). Raises an error for anything else. jit.attach stays the cheat's: its LuaJIT is built without VM events (LUAJIT_DISABLE_VMEVENT), so it raises "vmevent API disabled" and there is no engine code left that would send them. jit.util is not put back: it hands out any function's bytecode and constants, which is what obfuscated scripts hide. Works on the engine's own state: J->flags at global_State+0x1E4 and J->param[15] at +0x788 (jit_init fills them there), and lj_dispatch_init_hotcount (0x4342FADA) after hotloop changes, as LuaJIT does. Meant to be called for every script load (the Lua guard does); idempotent and cheap.
+
+## `skeet\lua_loadstring_guard.cpp`
+
+- `#if __has_include("build_info.h")`: Build identity generated by Directory.Build.targets (see skeetsdk.build below).
+- `constexpr std::uintptr_t LUA_SLOT_ADDRESS = 0x433CBCBBu;`: The cheat's Lua state: lua_slot() -> &lua_State* (null when no state); get_or_create_state() returns it, making it (luaL_newstate and the cheat's API) when there is none, or null while Lua is not allowed yet. Scripts are run by 0x433B3378, which gets the state from get_or_create_state; the state is closed by the teardown at 0x4331FDC3 whenever a script is loaded or unloaded, and not made again with no scripts left.
+- `constexpr int TRACEBACK_HEAD_LEVELS = 12;`: Same limits as LuaJIT's luaL_traceback: first 12 frames, "...", last 10 frames.
+- `constexpr std::size_t FUNCTION_FFID_OFFSET = 0x06;`: GCfuncC layout: ffid byte at +6 (0 = Lua, 1 = plain C, >1 = builtin), C pointer at +0x14.
+- `constexpr std::size_t STATE_STACK_OFFSET = 0x1C;`: lua_getlocal/lua_setlocal are stripped as well ("(*temporary)" is not in the image), so debug_localname is rebuilt on debug_framepc and lj_debug_varname. GCfuncL->pc at +0x10, GCproto sits right below the bytecode; lua_State->stack at +0x1C.
+- `constexpr std::size_t FUNCTION_NUPVALUES_OFFSET = 0x07;`: lua_getupvalue/lua_setupvalue are stripped too. GCfunc: nupvalues byte at +0x07, Lua closures hold GCupval refs at +0x14, C closures hold TValues at +0x18. GCupval->v at +0x10.
+- `constexpr std::size_t GC_MARKED_OFFSET = 0x04;`: GC header marked byte; white bits and black bit as in lj_gc.h.
+- `constexpr std::int32_t ITYPE_NIL = -1;`: Internal type tags (itype) of a TValue; numbers are any tag below itype_number_max.
+- `constexpr std::size_t FUNCTION_ENV_OFFSET = 0x08;`: Environment and metatable refs. GCfunc->env at +0x08, GCudata->env at +0x08 and ->metatable at +0x10, GCtab->metatable at +0x10, lua_State->env at +0x24.
+- `constexpr std::size_t GLOBAL_GCROOT_OFFSET = 0xE8;`: g->gcroot[] at +0xE8; per-type base metatables start at GCROOT_BASEMT (= MM__MAX = 22).
+- `constexpr std::size_t STATE_GLOBAL_OFFSET = 0x08;`: lua_sethook/gethook are stripped from the image, so the hook state is written directly. lua_State->glref at +0x08; global_State fields below (verified against callhook/lj_dispatch_ins).
+- `constexpr char HOOK_REGISTRY_KEY[] = "skeetsdk.debug.hook";`: Registry slot holding the Lua hook function; LuaJIT hooks are global, not per thread.
+- `constexpr std::array<std::uint8_t, 9> LOAD_PROLOGUE = {`: lua_loadx: push ebp | mov ebp, esp | and esp, -8 | sub esp, 78h
+- `const TValue* Argument(void* luaState, int index) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `bool ReadInteger(void* luaState, int index, int& value) noexcept`: luaL_checkint-style read: truncates, rejects non-finite and out-of-range numbers.
+- `void MoveIntoField(void* luaState, const char* key) noexcept`: Moves a value lua_getinfo pushed ('f' or 'L') from below the result table into it.
+- `int __cdecl NativeGetInfo(void* luaState) noexcept`: debug.getinfo(function | level [, what]) with Lua 5.1 fields. Bad arguments return nil.
+- `int StackEnd(void* thread, int level) noexcept`: First level at or after `level` without a stack frame. lua_getstack walks the frame chain on every call, so gallop + binary search keeps deep (stack overflow) tracebacks fast.
+- `void* ThreadArgument(void* luaState, int& argument) noexcept`: Optional leading thread argument: returns the thread to inspect and sets `argument` to the number of slots it used. nullptr if the thread value cannot be read.
+- `void AppendFrame(std::string& traceback, void* thread, LuaDebug_t& debug)`: Appends one frame in luaL_traceback's format.
+- `int __cdecl NativeTraceback(void* luaState) noexcept`: debug.traceback([thread,] [message [, level]]) with LuaJIT semantics: a non-string message is returned unchanged, level defaults to 1 (0 for another thread).
+- `void SetHook(void* luaState, LuaHook hook, int mask, int count) noexcept`: Equivalent of LuaJIT's lua_sethook.
+- `void __cdecl DispatchHook(void* luaState, LuaDebug_t* debug)`: Calls the registry hook as hook(event [, line]). Not noexcept: errors raised by the Lua hook unwind through this frame, so it must not own anything with a destructor.
+- `int __cdecl NativeSetHook(void* luaState) noexcept`: debug.sethook([thread,] [hook, mask [, count]]). Hooks are global in LuaJIT, so the thread is accepted for compatibility only. A non-function hook turns hooks off.
+- `int __cdecl NativeGetHook(void* luaState) noexcept`: debug.gethook([thread]) -> hook, mask, count. A hook installed from C reports "external hook".
+- `const char* LocalSlot(void* thread, const LuaDebug_t& debug, int n, TValue*& slot) noexcept`: LuaJIT's debug_localname: the name of local `n` in the frame `debug` describes, with `slot` set to its stack slot. Negative `n` addresses varargs. nullptr if there is none.
+- `int __cdecl NativeGetLocal(void* luaState) noexcept`: debug.getlocal([thread,] level, n) -> name, value, or nil when there is no such local. debug.getlocal(function, n) -> name of parameter n of a Lua function.
+- `PUSH_STRING(luaState, nullptr);`: Reserve the value slot first: pushing can reallocate the stack the local lives in.
+- `int __cdecl NativeSetLocal(void* luaState) noexcept`: debug.setlocal([thread,] level, n, value) -> name of the assigned local, or nil.
+- `void ObjectBarrier(void* luaState, std::uint8_t* owner, std::uint8_t* object) noexcept`: lj_gc_objbarrier: a black owner must not point at a white object. The forward barrier is used for tables too; lj_gc_objbarriert's backward barrier is only an optimization.
+- `void PushRaw(void* luaState, std::uint32_t value, std::int32_t type) noexcept`: Pushes a raw TValue: reserve a slot with nil, then overwrite it.
+- `std::uint8_t*& BaseMetatable(void* luaState, std::int32_t type) noexcept`: basemt_obj: the metatable slot shared by all values of a non-table, non-userdata type.
+- `std::uint8_t** EnvironmentSlot(const TValue& value) noexcept`: lua_getfenv/lua_setfenv slot: functions, userdata and threads have an environment.
+- `int __cdecl NativeGetMetatable(void* luaState) noexcept`: debug.getmetatable(value) -> metatable or nil, ignoring __metatable.
+- `int __cdecl NativeSetMetatable(void* luaState) noexcept`: debug.setmetatable(value, table | nil) -> value. Works on any type and ignores __metatable; non-table, non-userdata types share one metatable per type. Returns nil if the metatable is not nil or a table, or while a __gc finalizer runs.
+- `if (TRACE_FLUSH_ALL(luaState) != 0)`: Traces specialize to base metatables, so flush them first. No barrier needed: base metatables are GC roots.
+- `int __cdecl NativeGetFenv(void* luaState) noexcept`: debug.getfenv(value) -> environment of a function, userdata or thread, else nil.
+- `int __cdecl NativeSetFenv(void* luaState) noexcept`: debug.setfenv(value, table) -> value. nil if value has no environment or table is not a table.
+- `int __cdecl NativeGetRegistry(void* luaState) noexcept`: debug.getregistry() -> the registry table.
+- `const char* UpvalueSlot(std::uint8_t* function, int n, TValue*& slot, std::uint8_t*& owner) noexcept`: lj_debug_uvnamev: name of upvalue `n` (1-based) with `slot` set to its value and `owner` to the GC object that holds it (the GCupval, or the closure itself for C functions).
+- `int __cdecl NativeGetUpvalue(void* luaState) noexcept`: debug.getupvalue(f, n) -> name, value; nothing when f has no upvalue n.
+- `UpvalueSlot(function, n, slot, owner);`: An open upvalue points into a stack, which the pushes above may have reallocated.
+- `int __cdecl NativeSetUpvalue(void* luaState) noexcept`: debug.setupvalue(f, n, value) -> name; nothing when f has no upvalue n.
+- `std::uint8_t** LuaUpvalueRef(void* luaState, int functionIndex, int nIndex) noexcept`: Upvalue reference cell n (1-based) of a Lua function, or nullptr.
+- `int __cdecl NativeUpvalueId(void* luaState) noexcept`: debug.upvalueid(f, n) -> light userdata identifying the upvalue, or nil.
+- `const void* id = function[FUNCTION_FFID_OFFSET] == FUNCTION_FFID_LUA`: The GCupval for Lua functions, the TValue inside the closure for C functions.
+- `int __cdecl NativeUpvalueJoin(void* luaState) noexcept`: debug.upvaluejoin(f1, n1, f2, n2): makes upvalue n1 of Lua function f1 refer to upvalue n2 of Lua function f2. Does nothing on bad arguments.
+- `void RegisterBuildInfo(void* luaState) noexcept`: skeetsdk.build = { commit, dirty, tag, id } so scripts can tell which build they run on. id is the commit, with "-dirty" appended when tracked files had uncommitted changes. Any fork can report the same values; this identifies honest builds, it does not prove one.
+- `class DebugConsole`: Console for debug.debug (from skeet-debug's debug.debug branch). The game has none, so one is allocated on first use and freed again on "cont". Its close button is removed: closing a console window kills the process.
+- `bool ReadLine(char* buffer, std::size_t size) const noexcept`: Reads one line without its line ending. false on failure.
+- `std::uint8_t* LevelEnvironment(void* luaState, int level) noexcept`: Environment of the Lua function at `level`, or nullptr.
+- `void RunDebugCommand(void* luaState, const DebugConsole& console, const char* line,`: Runs one debug.debug command through the real _G.pcall, so errors are caught without lua_pcall (stripped from the image). Commands see the caller's environment.
+- `if (FIND_TABLE(luaState, LUA_REGISTRY_INDEX, "_LOADED._G", 1) != nullptr)`: find_table returns the name of a conflicting entry and pushes nothing when it fails.
+- `if (StackTop(luaState)[-1].type != ITYPE_FALSE) return;`: Stack: chunk, ok, error. Only a false `ok` leaves a message to print.
+- `int __cdecl NativeDebug(void* luaState) noexcept`: debug.debug(): interactive prompt in a console window until "cont". Blocks the calling (game) thread while waiting for input, like the stock version blocks on stdin.
+- `void RegisterDebug(void* luaState) noexcept`: Runs on every load instead of once per lua_State: a recreated state can reuse the old address. Registers through registry._LOADED._G (the real _G) because scripts load while setfenv(0, sandbox) is active, and the sandboxes fall back to _G via __index. package.loaded.debug points at the same table so require("debug") returns it.
+- `static constexpr std::array<std::uint8_t, 7> SLOT_PROLOGUE{ 0xA1, 0x00, 0x5B, 0x47, 0x43, 0x85, 0xC0 };`: lua_slot: mov eax, [manager] / test eax, eax ...; get_or_create_state: push ebp / mov ebp, esp / sub esp, 2Ch
+- `void* luaState = reinterpret_cast<GetOrCreateStateFn>(LUA_GET_OR_CREATE_STATE_ADDRESS)();`: Null until the cheat allows Lua (its flag at 0x434688BD); then tried again next frame.
+
+## `skeet\lua_loadstring_guard.hpp`
+
+- `void KeepStateAlive() noexcept;`: Makes the cheat's Lua state when there is none (no script loaded) and installs the built-in Lua additions into it, so they work with no script loaded too. The cheat only has a state while scripts are loaded: it closes it on every script load or unload and makes it again only for the scripts left. Call it often on the game's thread, where the cheat runs Lua (renderer_blur calls it every frame right before paint_ui).
+
+## `skeet\menu_anim.cpp`
+
+- `namespace skeetsdk::MenuAnim`: CMenu::Render at 0x433AC5E2 (__thiscall, renderer on the stack, ret 4): draws the frame, then every tab with tab->Render(renderer, &menu->Pos). We call it first and draw on top, so the overlay covers what the menu just drew. Offsets are the SkeetSDK's CMenu / CTab layout.
+- `constexpr std::array<std::uint8_t, 7> MENU_RENDER_PROLOGUE{ 0x56, 0xFF, 0x74, 0x24, 0x08, 0x8B, 0xF1 };`: push esi / push [esp+8] / mov esi, ecx: whole instructions, nothing position dependent.
+- `constexpr std::uintptr_t ACCENT_COLOR_ADDRESS = 0x43468FB0u;`: menu color (saver.cpp LCOLOR)
+- `constexpr std::size_t MENU_STATUS = 0x34;`: bit 0 = open
+- `constexpr std::size_t MENU_CURRENT_TAB = 0x64;`: index into Tabs
+- `constexpr std::size_t MENU_BACKGROUND = 0xDC;`: texture id
+- `constexpr std::size_t TAB_POS = 0x20;`: relative to menu->Pos
+- `constexpr std::size_t OBJECT_VISIBLE = 0x15;`: Skin preview: the "Weapon preview" container (ui_tabs::PreviewContainer, made at menu init). Its Pos/Size (+0x20/+0x28) are relative to menu->Pos, as CTab::Render 0x433AC635 passes it.
+- `constexpr int PREVIEW_INSET_TOP = 20;`: below the container title
+- `constexpr int PREVIEW_CAPTION_HEIGHT = 22;`: strip under the model for "weapon * skin"
+- `constexpr int CAPTION_FLAGS = 0;`: skeet's default (DPI-scaled) menu font
+- `constexpr std::uint32_t CAPTION_COLOR = 0xFFC8C8C8;`: ABGR
+- `constexpr std::size_t MENU_ALPHA = 0xB0;`: float, 0 = closed; fades with the menu
+- `constexpr int PREVIEW_SUPERSAMPLE = 2;`: The panel is rendered this many times bigger, hidden under the menu, and shrunk with linear filtering when copied: supersampling, so the model's edges are smooth.
+- `constexpr int PREVIEW_HIDE_MARGIN = 8;`: keep the big panel this far inside the menu's edges
+- `constexpr int CROSSHAIR_MARGIN = 48;`: keep the panel this far from the screen centre
+- `constexpr int PREVIEW_SETTLE_FRAMES = 5;`: Panorama lays the panel out a frame or two after Lua moves it; capture only once the source rect has held still this many frames (dragging keeps the last good frame).
+- `constexpr std::uintptr_t FLUSH_SLOT_ADDRESS = 0x4346F470u;`: Renderer internals (vtable 0x43472A80; renderer+4 is a second interface, vtable 0x4346F46C): slot 1 of 0x4346F46C (0x433C95CE) is the per-frame flush, __thiscall(renderer+4), on the render thread, before anything of the frame is drawn; slot 20 (0x4335BC40) is UpdateTexture(id, w, h, data, size): new size/pixels, marks dirty; *(renderer+8) holds the D3D9 device at +0xC8 and the texture entries at +0xD0/+0xD4, 0x2C bytes each (+0x24 IDirect3DTexture9*, +0x28 dirty); a texture id is its index.
+- `constexpr std::uintptr_t FLUSH_SLOT_ADDRESS = 0x4346F470u;`: &vtable_0x4346F46C[1]
+- `constexpr float BAR_SPEED = 18.f;`: Tuning knobs. bar_speed is divinity's (form.cpp); the content fade follows the bar.
+- `constexpr std::uint32_t FALLBACK_BACKGROUND = 0xFF141414;`: ABGR, if there is no texture
+- `constexpr bool DEBUG_RECTS = false;`: outline the computed rects to check the geometry
+- `constexpr float SLIDE_DURATION = 0.35f;`: Tab switch, ported from skeetcs2uibutforroblox.lua (window:_setActiveTab): the old tab's content slides out by the content height while the new one slides in from the other side, Exponential Out over animation_speed + 0.2 s; sections fade out / in meanwhile.
+- `constexpr float SLIDE_FADE_DURATION = 0.15f;`: section fade (animation_speed, Sine)
+- `constexpr bool DIVINITY_TAB_EFFECTS = false;`: the earlier accent bar + content fade overlay
+- `class __declspec(novtable) IRenderer`: IRenderer up to Texture (vtable layout from skeetsdk.h; unused slots are placeholders).
+- `virtual void Rect(int x, int y, int w, int h, int color) = 0;`: 4
+- `const wchar_t* text, std::size_t len) = 0;`: 15
+- `virtual void __fastcall MeasureText(int* out, const wchar_t* text, std::size_t len, int flags) = 0;`: 17
+- `int i0, int i1) = 0;`: 19
+- `int w, int h, int flag, float scale) = 0;`: 23
+- `virtual void __vectorcall SetAlpha(float alpha) = 0;`: 28
+- `void Approach(float& value, float target, float speed, float dt) noexcept`: divinity's anim::approach
+- `float barY = -1.f;`: relative to menu->Pos
+- `float barFrom = 0.f;`: where the bar was when the tab last changed
+- `const float targetY = static_cast<float>(tpos.y);`: The content fade follows the bar: shown = how far the bar has travelled to the new tab.
+- `barFrom = barY;`: from wherever the bar is, even mid-slide
+- `const Vec2_t frame = At<Vec2_t>(first, TAB_POS);`: Content area: right of the tab column, inside the window frame. The frame is as thick as the first tab's x offset; the first tab's y offset is where the content starts.
+- `if constexpr (DIVINITY_TAB_EFFECTS)`: Accent bar sliding along the left edge of the tab column.
+- `struct Rect4_t { int x, y, w, h; };`: --- skin preview --------------------------------------------------------------------------- The 3D preview (lua/skin_preview.lua) is a Panorama panel the game draws under the menu, in the "Weapon preview" container. At the start of skeet's frame flush, before the cheat draws anything, its pixels are copied (StretchRect) into a render target that replaces one of skeet's own textures; the menu hook then draws that texture in the container like any other skeet texture. So it is part of the menu: nothing drawn under the menu shows through.
+- `using ReleaseFn = unsigned long(__stdcall*)(void*);`: D3D9 vtable slots (d3d9.h order).
+- `std::mutex previewLock;`: menu hook (records) vs. flush (render thread)
+- `Rect4_t preview{};`: where the preview is drawn: the model area of the container
+- `Rect4_t source{};`: where the panel is rendered (preview * supersample, under the menu)
+- `bool previewValid = false;`: the SKINS tab is shown and the container is big enough
+- `bool menuSteady = false;`: fully shown (not fading): the panel may be visible and captured
+- `int settledFrames = 0;`: frames the source rect has not moved
+- `int previewTexture = -1;`: skeet texture id
+- `void* ownTexture = nullptr;`: our render target, owned by skeet's texture entry once swapped in
+- `std::wstring captionWeapon, captionSkin;`: from skin_preview.lua
+- `if (!(At<float>(menu, MENU_ALPHA) > 0.f)) return false;`: follow the fade, like the rest of the menu
+- `void* skins = At<void*>(menu, 0xC4);`: SKINS tab; its index (+0x0C) is compared with CurrentTab
+- `Rect4_t PlaceSource(void* menu, const Rect4_t& model) noexcept`: Where the hidden panel goes: under the menu (so nothing of it shows) and clear of the screen centre, where the game draws the crosshair after Panorama; that would land in the capture. The supersampled panel in a corner of the menu if one fits away from the centre, else 1:1 on the preview itself (which the menu covers too).
+- `int player[4]{};`: The player preview (player_preview.cpp) draws its model hidden under the menu too: overlapping it, each capture would copy the other's pixels.
+- `void DrawCaption(IRenderer* renderer, const Rect4_t& model) noexcept`: "weapon * skin" centred under the model, in the menu font, the dot in the accent colour.
+- `void DrawPreview(void* menu, IRenderer* renderer, bool skinsShown, int yOffset) noexcept`: Record side: make / resize the skeet texture and queue its draw on top of the menu.
+- `menuSteady = At<float>(menu, MENU_ALPHA) >= 0.999f;`: While the menu fades it is see-through, so the big panel would show: Lua hides it and the last captured frame is kept (the drawn texture still fades with the menu).
+- `const Rect4_t placed = PlaceSource(menu, rect);`: Counted only while the panel is shown: after a fade it takes Panorama a few frames to show and draw it again, and capturing sooner copies whatever is under the menu.
+- `rect.y += yOffset;`: follows the tab slide
+- `void CapturePreview(void* textures) noexcept`: Render side, at the start of skeet's frame: put our render target in the texture's entry and copy the panel's pixels into it from the frame drawn so far.
+- `if (w != preview.w || h != preview.h) return;`: resize still pending
+- `if (At<std::uint8_t>(entry, ENTRY_DIRTY) || ownTexture == nullptr || At<void*>(entry, ENTRY_TEXTURE) != ownTex`: skeet (re)builds its own texture when the entry is new, dirty or lost (device reset) and releases ours on a reset; swap ours in whenever the entry holds something else.
+- `constexpr std::uintptr_t RENDERER_VTABLE = 0x43472A80u;`: --- tab slide -------------------------------------------------------------------------------- The menu is drawn as usual with the new tab's containers hidden; then both tabs' containers are drawn through their own Render (IChild slot 4, __thiscall(renderer, &pos)) with a shifted position, clipped to the content area. Containers set their own clip rect (save / set / restore, no intersection), so SetBounds / ResetBounds (renderer vtable 0x43472A80, slots 24 / 26, data) are wrapped to keep every inner clip inside the content area.
+- `constexpr std::size_t TAB_INDEX_FIELD = 0x0C;`: compared with menu_current_tab
+- `if (x2 <= x1 || y2 <= y1) return { -16, -16, 1, 1 };`: nothing: a pixel off screen
+- `if (clipping && !reset) return originalSetBounds(self, &clip.x);`: never unclipped inside
+- `void* from = nullptr;`: the tab being left
+- `void* to = nullptr;`: the tab being opened
+- `Slide_t frameSlide{};`: this frame's slide (from / to null when none), for TabSlide
+- `bool ContentRect(void* menu, void* tab, Rect4_t& out) noexcept`: Content area: right of the tab column, inside the window frame (as DrawAnimations).
+- `bool UpdateSlide(void* menu, void* current, Slide_t& out) noexcept`: Slide state for this frame; `active` is false outside a switch.
+- `slideDown = At<int>(shownTab, TAB_INDEX_FIELD) < At<int>(current, TAB_INDEX_FIELD);`: Roblox: down = (old - new) < 1, i.e. going to a tab further down the list.
+- `const float eased = 1.f - std::pow(2.f, -10.f * (t / SLIDE_DURATION));`: Exponential Out
+- `const float sineIn = 1.f - std::cos(fade * 1.5707963f);`: Sine In
+- `void DrawTabChildren(void* tab, IRenderer* renderer, Vec2_t origin) noexcept`: Each visible container of `tab`, in CTab::Render's order (last to first), shifted down by y.
+- `void __fastcall RenderHook(void* menu, void*, IRenderer* renderer)`: __thiscall stand-in: menu in ecx, edx unused, renderer on the stack (callee pops it).
+- `std::vector<std::uint8_t> saved;`: Frame, tab column etc. as usual, without the new tab's containers.
+- `const Vec2_t origin = At<Vec2_t>(menu, MENU_POS);`: Both tabs, shifted and clipped to the content area.
+- `using TypeFn = int(__cdecl*)(void*, int);`: Calling it is the request: the preview is drawn only while a script keeps asking. Optional arguments: the weapon and skin names for the caption.
+- `if (reinterpret_cast<TypeFn>(LUA_TYPE_ADDRESS)(luaState, index) != 4 ) return out;`: string
+- `rect = source;`: where the panel goes
+- `yOffset = static_cast<int>(incoming ? frameSlide.toY : frameSlide.fromY);`: as DrawTabChildren gets it
+- `constexpr std::size_t N = MENU_RENDER_PROLOGUE.size();`: Same scheme as ui_tabs / the Lua guard: copy the prologue to a trampoline, jump to us.
+- `PatchBounds();`: without it the tab slide is skipped, the rest still works
+- `originalRender = reinterpret_cast<RenderFn>(trampoline);`: ready before the jump goes live
+
+## `skeet\menu_anim.hpp`
+
+- `bool Install() noexcept;`: Divinity-style tab switch: the new tab's content fades in from the menu background and an accent bar slides along the tab column to the selected tab. Hooks CMenu::Render, which lies inside the CRC-checked range, so call it BEFORE skeet_t::extra() (like config_scripts / ui_tabs).
+- `void* Device() noexcept;`: skeet's Direct3D device, as its renderer last flushed a frame with it (null before the first frame)
+- `int __cdecl NativePreviewRect(void* luaState) noexcept;`: Lua: skeetsdk.preview_rect() -> x, y, w, h of the hole in the SKINS tab (screen pixels), or nothing. Calling it each frame is what asks for the hole; it closes ~250 ms after the last call.
+- `using OverlayFn = void(*)(void* menu, void* renderer);`: Drawn last in every CMenu::Render, on top of everything (feature_binds' popup and search box). `renderer` is skeet's IRenderer (slots in menu_anim.cpp).
+- `bool TabSlide(void* tab, int& yOffset, float& alpha, int clipRect[4]) noexcept;`: While `tab` is sliding in or out on this frame: its content's vertical shift, its fade (0..1) and the content area it is clipped to ({x, y, w, h}). false when it is not sliding (shift 0, fade 1).
+
+## `skeet\pch.cpp`
+
+- `#include "pch.h"`: pch.cpp: source file corresponding to the pre-compiled header
+- `Skeet* Skeet::singleton = nullptr;`: When you are using pre-compiled headers, this source file is necessary for compilation to succeed.
+
+## `skeet\persist.cpp`
+
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `std::mutex storeMutex;`: namespace -> key -> serialized value (the format of the Lua side below). Outlives every Lua state.
+- `int ReturnTrue(void* luaState) noexcept`: A C function is guaranteed LUA_MINSTACK free slots. lua_State: top at +0x14.
+- `int __cdecl NativeGet(void* luaState) noexcept`: skeetsdk._persist_get(namespace, key) -> serialized value, or nothing
+- `int __cdecl NativeSet(void* luaState) noexcept`: skeetsdk._persist_set(namespace, key, serialized value or nil) -> true, or nil and a message
+- `int __cdecl NativeKeys(void* luaState) noexcept`: skeetsdk._persist_keys(namespace) -> the keys joined with "\0" (sorted), or ""
+- `int __cdecl NativeClear(void* luaState) noexcept`: skeetsdk._persist_clear(namespace) -> true
+- `constexpr char WRAPPER_SOURCE[] = R"LUA(`: Values are stored serialized: t / f (booleans), N / I / J (nan, inf, -inf), d<len>:<%.17g> (numbers), s<len>:<bytes> (strings), T<count>:<key><value>... (tables). Only this code writes them.
+- `void InstallWrapper(void* luaState) noexcept`: luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "_persist_get");`: Runs on every load and the GC is off, so do not allocate the closures again every time.
+
+## `skeet\persist.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Storage that survives script reloads. Loading or unloading any script closes the whole Lua state, so every script loses its variables; values kept here are held by skeet.dll and come back in the next state: local data = skeetsdk.persist("my_script")   -- a store for that namespace data.kills = (data.kills or 0) + 1           -- written at once data.kills = nil                             -- removed skeetsdk.persist.keys("my_script")           -- { "kills", ... } (strings, sorted) skeetsdk.persist.clear("my_script") Keys are strings. Values are nil, booleans, numbers (inf and nan too), strings and tables of those (keys strings, numbers or booleans; no cycles, at most 64 levels deep). Functions, userdata, cdata and threads raise an error. Reading gives a copy: change a nested table and assign it again to keep the change. Everything together is limited to 64 MB. The values last until the game closes; nothing is written to disk. Adds skeetsdk.persist (and the internal skeetsdk._persist_get / _persist_set / _persist_keys / _persist_clear). Meant to be called for every script load (the Lua guard does); idempotent and cheap.
+
+## `skeet\player_preview.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `namespace skeetsdk::PlayerPreview`: Interface slots and signatures are Oversee's (SDK/SDK.cpp, SDK/Interfaces), which targets the same final CS:GO build (1.38.8.1) as this game.
+- `constexpr int DEFAULT_WIDTH = 200, DEFAULT_HEIGHT = 360;`: As the weapon preview (menu_anim.cpp): the model is drawn on the screen, hidden under skeet's menu, at twice the shown size, and shrunk with linear filtering when copied into the texture (smooth edges). No render target of our own: creating one mid-game (Begin/FinishRenderTargetAllocation) makes the material system release and reacquire every resource, which froze the game's picture and skeet. The script picks the shown size (it scales the panel with the menu); the hidden drawing is up to max_supersample times that, as big as fits under the menu (at least 1x).
+- `constexpr int SOURCE_MARGIN = 8;`: the hidden drawing this far inside the menu's edges
+- `constexpr int SETTLE_FRAMES = 3;`: frames drawn at the same place before copying (the game queues its frames)
+- `constexpr unsigned char BACKGROUND = 23;`: skeet's container fill (#171717)
+- `constexpr int IDLE_SEQUENCE = 32;`: Oversee's: idle holding the dual berettas
+- `constexpr float ANIMATION_SPEED = 0.5f;`: Oversee advances the animation by frametime / 2
+- `constexpr float CAMERA_X = -65.f, CAMERA_Z = 37.f, VERTICAL_FOV = 80.f, NEAR_Z = 7.f, FAR_Z = 1000.f;`: Camera, as Oversee: 65 units in front of the model at chest height, looking at it. lua/player_preview.lua projects its ESP box with these numbers too: keep them in sync. The view's fov is horizontal, so it is worked out from a vertical one for the panel's tall shape: vertical_fov frames the ~72 unit tall player with a little room, camera_z looks at its middle.
+- `constexpr float LIGHT[6] = { 0.45f, 1.05f, 0.75f, 0.75f, 0.95f, 0.35f };`: White light: an ambient cube, brightest from the camera's side (-X) and from above. No local lights. Order +X, -X, +Y, -Y, +Z, -Z.
+- `constexpr const char* SIG_MERGED_MDL_CTOR = "53 8B D9 56 57 8D 4B 04 C7 03 ? ? ? ? E8 ? ? ? ? 6A";`: client.dll signatures (Oversee SDK.cpp)
+- `constexpr std::size_t MDL_SEQUENCE = 0x58, MDL_TIME = 0x64, MDL_USE_SEQUENCE_FPS = 0x679, MDL_TIME_BASIS = 0x6`: CMDL fields (RootMDL is at the start of the CMergedMDL) CMergedMDL fields from the object start. The root CMDL starts at +4, after the vtable pointer (Oversee's offsets count from the first member): client.dll's SetMDL(handle) pushes the sequence from +0x58 and stores its proxy-data argument at +0x67C. +0x67C is m_pProxyData, which CMDL::Draw passes as the client entity: writing there (off by 4) made skeet's chams hook crash on a garbage entity.
+- `constexpr std::size_t MERGED_SET_MDL_PATH = 4;`: client.dll vtable 0x10D13990: 0 Draw, 4 SetMDL(const char*), 5 SetMDL(handle)
+- `constexpr std::size_t MS_FIND_MATERIAL = 84, MS_FIND_TEXTURE = 91, MS_RENDER_CONTEXT = 115;`: vtable slots
+- `constexpr std::uintptr_t FLUSH_SLOT_ADDRESS = 0x4346F470u;`: skeet's texture entries (see menu_anim.cpp: renderer internals)
+- `constexpr std::uintptr_t FLUSH_SLOT_ADDRESS = 0x4346F470u;`: &vtable_0x4346F46C[1], already menu_anim's FlushHook
+- `constexpr std::size_t MENU_POS = 0x0C, MENU_SIZE = 0x14;`: ints x, y (menu_anim.cpp)
+- `constexpr std::size_t D3D_RELEASE = 2, D3D_CREATE_TEXTURE = 23, D3D_STRETCH_RECT = 34, D3D_GET_RENDER_TARGET =`: D3D9 (as menu_anim.cpp)
+- `constexpr std::uintptr_t CHAMS_OBJECT_POINTER = 0x43475A1Cu;`: skeet's enemy chams (docs/skeet_chams_preview_re.md)
+- `constexpr std::uintptr_t ENEMY_CHAMS_MATERIAL = 0x43336B64u;`: IMaterial* __cdecl(), builds it if needed; 0 = none
+- `constexpr std::uintptr_t MENU_POINTER_ADDRESS = 0x43476924u;`: CMenu* (ui_tabs.cpp)
+- `constexpr std::size_t MENU_ALPHA = 0xB0;`: float, 0 = closed; fades with the menu (menu_anim.cpp)
+- `class RenderToRtHelper`: Declared like Oversee's classes so MSVC lays the vtables out the same way (overloads included).
+- `class RenderView`: IVRenderView, VEngineRenderView014 (Oversee IRenderView.hpp)
+- `virtual void SetBlend(float blend) = 0;`: 4
+- `virtual void SetColorModulation(const float* color) = 0;`: 6
+- `constexpr std::size_t VIEW_X = 0x00, VIEW_Y = 0x08, VIEW_WIDTH = 0x10, VIEW_HEIGHT = 0x18, VIEW_ORTHO = 0x20,`: CViewSetup (Oversee IRenderView.hpp C_ViewSetup), written by offset; the engine reads only what it knows.
+- `void* cubemap = nullptr;`: ITexture*
+- `int mdlColor = -1;`: CMDL::m_Color: CMDL::Draw sets the studio colour / alpha modulation from it, over ours, so the chams colour goes here. Oversee puts it at CMDL+0x46 (object +0x4A); found by its white default at the first draw, -2 when neither candidate holds white (then the chams draw untinted).
+- `constexpr std::size_t MATERIAL_ALPHA_MODULATE = 27, MATERIAL_COLOR_MODULATE = 28;`: IMaterial::AlphaModulate (27) / ColorModulate (28): skeet tints its chams material this way per draw, and the material's own tint beats the studio / CMDL modulation (the model came out white without it).
+- `std::mutex swapLock;`: render thread (flush) vs. game thread (Lua)
+- `int swapTexture = -1;`: skeet texture id the script shows
+- `Rect_t source{};`: where the model was drawn on the screen, under the menu
+- `int settled = 0;`: frames drawn at `source` in a row; copied once it reaches settle_frames
+- `void* ownTexture = nullptr;`: our D3D render target in skeet's entry (the entry owns the reference)
+- `char flushStatus[96] = "flush: not run yet";`: what the last flush did with the texture (under swap_lock)
+- `const char* status = "";`: why the last call did not draw ("" = drew)
+- `const char* step = "";`: the call in progress, named in the status if it crashes
+- `char crashStatus[96] = "";`: set once a step crashed: the preview stays off after that
+- `bool SkeetChams(void*& materialOut, unsigned char rgba[4], bool hidden) noexcept`: skeet's enemy chams as one pass: the visible colour if that is on, else the hidden (XQZ) one. ponytail: builds skeet's material from the game thread (skeet does it from its DrawModel hook); a rebuild racing skeet's own draw is possible, move it to the render thread if it ever crashes. hidden: the behind-wall pass (its colour, and the material chams_extra resolves for it)
+- `const float row[3]{ rgba[0] / 255.f, rgba[1] / 255.f, rgba[2] / 255.f };`: chams_extra's Prepare reads the row colour from IStudioRender +0x240: set it before resolving
+- `materialOut = ChamsExtra::PreviewMaterial(hidden);`: what skeet's chams hook would draw the row with, chams_extra's materials included; else skeet's own
+- `materialOut = reinterpret_cast<void*(__cdecl*)()>(ENEMY_CHAMS_MATERIAL)();`: 0: skeet draws the model's own
+- `if (materialOut != nullptr)`: flags are shared with skeet's hidden pass
+- `int renderStage = 0;`: How far Render got, so a fault caught by Guarded can undo what it pushed (RenderCleanup).
+- `int renderStage = 0;`: 1 BeginRender, 2 + render target / viewport, 3 + 3D view
+- `std::uint8_t renderFrustum[6 * 20]{};`: VPlane[6]
+- `void Render(const Rect_t& at, float yaw, int chams, const unsigned char ownRgba[4], int materialIndex,`: Oversee's C_DrawModel::Instance, with the chams around Draw. chams: 0 off, 1 own material (material_index) in rgba, 2 skeet's enemy chams. Draws on the back buffer at `at` (screen pixels).
+- `step = "BeginRender";`: CMatRenderContextPtr: BeginRender when taken, EndRender before it is released (Oversee's wrapper).
+- `At<float>(view, VIEW_ASPECT) = static_cast<float>(at.w) / at.h;`: Left at 0 the engine used another aspect, and the model came out ~17% taller than the fov above (and the Lua ESP box, which projects with it) says.
+- `At<bool>(view, VIEW_BLOOM) = false;`: tonemapping tinted the model
+- `renderView->Push3DView(context, view, VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH | VIEW_CLEAR_STENCIL, nullptr , frus`: back buffer
+- `if (glow[3] != 0 && material[1] != nullptr && mdlColor >= 0)`: Glow as the community build's EspPreview draws it: the model's silhouette in the glow colour at 8 small offsets around it, faint, under the model. Offsets are in world units (~2 px at this camera).
+- `const auto flat = [&](const unsigned char c[4], const Matrix3x4_t& at) {`: Rings of the silhouette in the glow colour, outer and faintest first, like the game's glow outline; then the silhouette in the panel's background colour so no glow is left inside the body (it showed through see-through chams such as the behind-wall ones).
+- `constexpr float RING_UNITS[3]{ 0.75f, 0.5f, 0.25f };`: ~6, 4, 2 px at this camera
+- `if (EspStyles::GlowStyle() != 4)`: the other styles are an outline, so the inside is cleared; Full bloom covers the body after the model is drawn (below)
+- `overrideMaterial(studioRender, chamsMaterial, 0, -1);`: nullptr = the model's own textures
+- `if (tinted) TintMaterial(chamsMaterial, OWN_WHITE);`: shared with skeet's own chams
+- `if (glow[3] != 0 && material[1] != nullptr && mdlColor >= 0 && EspStyles::GlowStyle() == 4)`: Full bloom (lua/esp_extras.lua's Glow style 4): in game the whole body is lit in the glow colour, over the chams
+- `bool RenderCleanup(void*) noexcept`: After a fault inside Render: the override material, suppressed lighting and the pushes would otherwise stay on for the world. Guarded too; a fault here just stops the cleanup.
+- `bool Guarded(bool (*body)(void*), void* arguments) noexcept`: SEH guard (no C++ objects here): a crash in the game's code stops the preview for good and names the step, instead of aborting the script's paint callback every frame.
+- `constexpr auto REQUEST_TIMEOUT = std::chrono::milliseconds(250);`: What the script last asked for (under swap_lock); drawn while asked within request_timeout.
+- `int texture = -1, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT;`: the texture's (shown) size
+- `void Paint() noexcept`: Game thread, from FocusOverlayPanel's PaintTraverse, where Oversee draws its preview: the material system is in its 2D paint here. Drawing from skeet's Lua paint callback broke skeet's drawing.
+- `std::lock_guard lock(swapLock);`: not asked any more: Capture must not keep copying the old spot (menu pixels) into the texture
+- `Rect_t at{};`: Hidden under the menu, against its right edge (the weapon preview, menu_anim.cpp, hides its own drawing on the left and skips spots that overlap this one). Only while the menu is fully shown: while it fades it is see-through, so nothing is drawn and the panel keeps the last copied frame.
+- `constexpr std::size_t PANEL_GET_NAME = 36, PANEL_PAINT_TRAVERSE = 41;`: IPanel (VGUI_Panel009) PaintTraverse: the slot is swapped in the vtable the interface already uses. skeet hooks it first by giving the interface its own vtable, and its stub finds its data from that vtable pointer, so pointing the interface at a copy of ours crashed in skeet's stub.
+- `*slot = reinterpret_cast<void*>(&PaintTraverseHook);`: ponytail: never unhooked; the DLL is never unloaded either
+- `void Capture(void* textures) noexcept`: Render thread, start of skeet's frame (menu_anim's CapturePreview, same scheme): our render target goes into the script's texture entry, and the model's pixels are copied into it from the frame drawn so far. skeet releases what the entry holds when it rebuilds it or the device resets, so ours is made again whenever the entry holds something else.
+- `bool HookFlush() noexcept`: Chained on the slot menu_anim already hooked, so the two swaps run one after the other.
+- `bool ReadNumber(void* luaState, int index, double& out) noexcept`: as glove_tint.cpp
+- `std::lock_guard lock(swapLock);`: Only records the request: the model is drawn from the game's own paint (PaintTraverseHook).
+
+## `skeet\player_preview.hpp`
+
+- `int __cdecl NativePlayerPreview(void* luaState) noexcept;`: Player model preview with chams, for lua/player_preview.lua. Ported from Oversee's C_DrawModel (stuff to add maybe/Oversee-main, Features/Visuals/Model): a CMergedMDL (the UI animset with a T agent and dual berettas merged on) is drawn through the game's material system onto the screen, hidden under skeet's menu, with an IStudioRender forced material for the chams. At the start of skeet's frame flush those pixels are copied into a skeet texture made by the script (renderer.load_rgba), as the weapon preview does (menu_anim.cpp), so the script draws it with renderer.texture like any other texture. Lua: skeetsdk.player_preview(texture, yaw [, chams, r, g, b, a, material, width, height, glow r, g, b, a]) -> drawn (1 / 0), status, menu alpha glow r, g, b, a (args 11..14, optional): the model's silhouette in that colour around it (alpha 0 = none) width, height  the texture's size (default player_preview_size()); it is drawn 1:1, so the script can scale the panel by making a texture of the size it shows status       why it did not draw, and what the last frame flush did with the texture (debug text) menu alpha   skeet's menu fade, 0..1: draw the panel with it so it opens / closes with the menu. Nothing is rendered while it is 0, so call this every paint_ui frame regardless. texture   id from renderer.load_rgba, made width x height The model is drawn only while the menu is fully shown (it is hidden under it); while the menu fades the texture keeps its last frame. yaw       model rotation in degrees (0 faces the camera) chams     3 = skeet's enemy behind-wall chams (colour and material) chams     2 = skeet's enemy chams (VISUALS > Colored models: material and colour, read from skeet) 1 = our own forced material in colour r, g, b, a (0..255); 0 or nil = the model's textures material  for chams 1: 0 regular (shaded), 1 flat Call it every paint_ui frame while the preview is shown; it renders on that call (game thread). Lua: skeetsdk.player_preview_size() -> default width, height of the texture
+- `bool HiddenRect(int out[4]) noexcept;`: Where the model is drawn hidden under the menu ({x, y, w, h}) while a script shows the preview, so the weapon preview (menu_anim.cpp) hides its own drawing elsewhere. false when the preview is not shown.
+
+## `skeet\rage_aimbot.cpp`
+
+- `namespace skeetsdk::Rage::Aimbot`: Reimplementation of skeet's ragebot from docs/skeet_ragebot_re.md and docs/skeet_rage_modding.md. Menu values come from skeet's own config (rage tab), so the menu keeps working.
+- `constexpr std::uintptr_t CFG_ENABLED = 0x43467224u;`: ---- skeet data we read (docs/skeet_rage_modding.md, 2.3) ----
+- `constexpr std::uintptr_t CFG_ENABLED = 0x43467224u;`: u8
+- `constexpr std::uintptr_t CFG_TARGET_HITBOXES = 0x434691CCu;`: u32 mask (1 << group, 0x200 feet)
+- `constexpr std::uintptr_t CFG_MULTIPOINT_KEY = 0x43469410u;`: hotkey state
+- `constexpr std::uintptr_t CFG_AUTO_PENETRATION = 0x4346A3E0u;`: u8
+- `constexpr std::uintptr_t CFG_AUTO_SCOPE = 0x434693D4u;`: u8
+- `constexpr std::uintptr_t CFG_AUTO_FIRE = 0x43468410u;`: u8
+- `constexpr std::uintptr_t CFG_PREFER_BODY = 0x43467D70u;`: u8
+- `constexpr std::uintptr_t HOTKEY_TEST_TABLE = 0x434721C4u;`: off_434721C4[mode](item)
+- `constexpr std::uintptr_t HITGROUP_DAMAGE_MULT = 0x43474540u;`: float[16]
+- `constexpr std::uintptr_t HITCHANCE_SEED_ORDER = 0x4346FC50u;`: u8[128]
+- `constexpr std::uintptr_t AIM_POINT_CMD_GLOBAL = 0x434759CCu;`: int cmd_number of the last aim point
+- `constexpr std::uintptr_t AIM_POINT_GLOBAL = 0x434759D0u;`: vec3 last aim point
+- `int lastTarget = -1;`: entindex the last tick aimed at, -1 none
+- `constexpr std::uintptr_t PLAYER_LIST = 0x4347BE00u;`: plist_t[65]
+- `constexpr std::uintptr_t FBD_INIT_ADDRESS = 0x433EB28Bu;`: skeet functions we call
+- `constexpr std::uintptr_t FBD_INIT_ADDRESS = 0x433EB28Bu;`: __thiscall(data, weapon, allow_pen), retn 8
+- `constexpr std::uintptr_t AUTOWALL_ADDRESS = 0x43329D2Bu;`: __fastcall(local, start, end, filter, data), retn 0Ch
+- `float ScaleDamage(void* player, float damage, float armorRatio, int group) noexcept`: CS:GO damage scaling for a hitgroup on a player (the game's ScaleDamage + armor).
+- `struct Box_t`: ---- hitboxes in world space ----
+- `Vec_t a, b;`: capsule segment (radius > 0)
+- `Vec_t mins, maxs;`: OBB in bone space (radius <= 0)
+- `bool RayHits(const Box_t& box, Vec_t eye, Vec_t dir, float range, float& fraction) noexcept`: Ray from `eye` along `dir` (length `range`, the weapon range) against a hitbox: hit and fraction of `range`.
+- `const float range = *reinterpret_cast<const float*>(ws->winfo + 0x08);`: winfo {id, pen, range, ...}
+- `int ConVarInt(std::uintptr_t global, std::uint32_t key, int fallback) noexcept`: skeet's encrypted ConVar globals: ConVar* ^ key, root via m_pParent (+0x1C), int value = *(+0x30) ^ cv.
+- `struct Spread_t { float x, y; };`: ---- spread tables (docs/skeet_spread_re.md 1, 2): 128 entries from seeds byte_4346FC50[i], RandomSeed(seed + 1) ----
+- `SpreadTable spread{}, spreadStopped{};`: now (ws inaccuracy), and at the stand / crouch base inaccuracy
+- `if (itemId == 64 && mode == 1) return 1.f - r * r;`: revolver, secondary
+- `if (itemId == 28 && recoilIndex < 3.f)`: negev
+- `float StoppedInaccuracy(const Ws_t* ws) noexcept { return ws->cone - ws->spread; }`: Stopped inaccuracy: ws->cone is GetSpread + the stand / crouch base inaccuracy; skeet has no lower clamp.
+- `struct SeedDraw_t { float r0, c0, s0, r1, c1, s1; };`: spread_offset 0x433ADB4F. Draw order: table A (r0, t0, r1, t1) when the shotgun-pattern cvar (dword_43468520 ^ 0x394BFF56, weapon_accuracy_shotgun_spread_patterns (?)) is 0, else table B (r0, t0, t1, r1): on a default server every single-bullet gun uses B. ponytail: shotguns with the cvar on average all pellets through the game's pattern callback (0x43467DDC) in skeet; we use the single-bullet table path for them. A seed's random draws never change (RandomSeed(seed + 1) is deterministic), so they and their cos / sin are made once per draw order (like skeet's base tables, init_spread_seed_tables 0x43402E74); a build only scales.
+- `constexpr int GAME_SEEDS = 256;`: All 256 seeds the server can pick (cmd random_seed & 255, RandomSeed(seed + 1)), for the exact hitchance (skeetsdk.rage_hc_seeds(256)); skeet itself samples 64 of 128 seeds from 0..137.
+- `int hcSeeds = 64;`: 64 = skeet's sampling, 256 = every game seed
+- `const std::uint8_t* FullSeedOrder() noexcept`: Order of the full tables: skeet's own 64 (entries 0, 2, ..., 126 of its list) first, then the other 192, so ExactHitchance can decide clear cases after the first 64.
+- `struct HcBench_t { double totalUs = 0, maxUs = 0; int calls = 0; } hcBench[2];`: [0] 64, [1] 256
+- `int FirstGroup(const std::vector<Box_t>& boxes, Vec_t eye, Vec_t dir, float range, float* fractionOut = nullpt`: Group of the first hitbox the ray hits in one hitbox set, or -1; `fraction_out` gets its fraction of `range`.
+- `float ScanEstimate(const std::vector<Box_t>* sets, int setCount, Vec_t eye, Vec_t point, int pointGroup, float`: Skeet's scan estimate (rage_scan_record 0x433600F9, docs/skeet_spread_re.md 3.8): it only SCORES points; the shot itself is gated by FinalHitchance. 32 samples from the stopped table (entries 0, 4, ..., 124), hitboxes tested in g_hc_hitbox_order with the rank break, accept when bullets > 1, same group or mult >= need_mult. sets[0] is the pose; with safe point, sets[1..] are its desync variants and a sample also has to connect in each.
+- `static constexpr int RANK[]{ 5, 0, 2, 1, 4, 4, 6, 6, 3 };`: by hitgroup: generic, head, chest, stomach, arms, legs, neck
+- `limit = 2;`: after a head hit only chest / stomach can still win
+- `const int other = FirstGroup(sets[v], eye, dir, range);`: a safe head has to be the head in every pose, as in SafeSetHit (skeet's estimate takes any hitbox)
+- `float hitchanceStopped = 0.f;`: with the stand / crouch base inaccuracy (quick stop)
+- `bool safe = false;`: hitchance held in all 3 desync variants
+- `bool needSafe = false;`: the target requires safe point (plist / force key): FinalHitchance's safe mode
+- `std::uint32_t pointFlags = 0;`: skeet's shot point flags besides safe (Q3.4): 4 selected, 8 interp, 0x10 extrap, 0x20 in-air
+- `int tick = -1;`: the requested server tick (the restore never changes it)
+- `float minDamage = 0.f;`: what this target needed
+- `const LagRecord_t* record = nullptr;`: the pose it was found on (null = live), copied into skeet's shot entry
+- `int TimeToTicks(float t, float interval) noexcept { return static_cast<int>(t / interval + 0.5f); }`: ---- lag compensation (skeet lagcomp_select_records 0x433AEBA8, docs/skeet_rage_stage2.md 1) ----
+- `float LagLatency(const Ws_t* ws) noexcept`: lat = lerp + net latency, clamped to the unlag limit (lagcomp_select_records 0x433AEBA8, docs/skeet_rage_stage2_answers.md 1)
+- `bool InWindow(const Ws_t* ws, int tickbase, int tick) noexcept`: Record still inside the server's window if the shot runs at `tickbase` (the DT swap test).
+- `bool LagcompActive(const Ws_t* ws, int index) noexcept`: skeet's lagcomp_is_active 0x43383E62 (docs/skeet_rage_stage2_answers2.md 1): false = the server will not rewind this player (cl_lagcompensation 0, or with fake latency a player missing from the acked snapshot whose simtime fell behind), so skeet extrapolates instead of using records.
+- `const int k = TimeToTicks(*reinterpret_cast<const float*>(state + 0x110), IntervalPerTick());`: simtime at the last update
+- `if (k >= *reinterpret_cast<const int*>(state + 0x168) - 1) return true;`: arrival tick of the last real update
+- `if (*reinterpret_cast<const int*>(state + 0x1D4) <= 1) return false;`: consecutive real updates
+- `void ApplyResolverRetag(const LagRecord_t* record) noexcept`: lagcomp_restore's step for a record skeet flagged as a wrong resolver guess (0x40) that has variants (0x80): re-pose it to the next mode (record_set_resolver_mode 0x433AB612) before its matrices are read.
+- `auto* r = const_cast<LagRecord_t*>(record);`: skeet's own ring record, edited in place exactly as skeet does
+- `struct ShotMemory_t`: Shots by situation (idea from Neverlose, docs/nl_resolver_safepoint_re.md 7.4): the target's eye yaw as seen from us, and ground / air. Skeet keeps one mode per side bucket, so a hit at one yaw also decided every other yaw. Sides 1 / 2 only, where a mode means the same feet offset (0 eye, 1 eye - max, 2 eye + max).
+- `std::uint8_t crossed;`: bit m: the aim line hits pose m; 0 = this shot can't tell the poses apart
+- `std::uint8_t wrong;`: bit m: the result rules mode m out
+- `std::uint8_t hitsSeen = 0;`: skeet's hit counter (R+0xA4) when we last looked
+- `std::vector<Entry_t> pending, known;`: oldest first
+- `ShotMemory_t shotMemory[65];`: game thread only
+- `bool TellsPose(const LagRecord_t* r, std::uint32_t pointFlags) noexcept`: Only a real (not interpolated / extrapolated / predicted) record with all 3 poses says something about the side.
+- `std::uint8_t PosesCrossed(void* player, const LagRecord_t* r, Vec_t from, Vec_t dir) noexcept`: Bit m: the line hits the pose of resolver mode m.
+- `if (entry.wrong == 0 || entry.wrong == 7) return;`: fits every pose or none: nothing learned
+- `ShotMemory_t& UpdateMemory(int index, const std::uint8_t* state) noexcept`: Turns confirmed hits into entries: skeet counts them in R+0xA4; misses leave `pending` in OnShotMissed.
+- `std::erase_if(pending, [](const ShotMemory_t::Entry_t& e) { return std::fabs(Curtime() - e.time) > 1.f; });`: never resolved (target died first, shot not registered): skeet itself gives up after 0.5 s
+- `e.yaw = YawDiff(r->variant[1].goalFeetYaw, VectorAngles(origin - eye).yaw);`: variant 1: feet = eye yaw
+- `int RememberedMode(int index, const std::uint8_t* state, const LagRecord_t* r, Vec_t eye) noexcept`: The mode earlier shots in this situation point to, or -1. Newest first: a hit's mode unless a newer miss ruled it out, else the record's own mode (or the nearest alternative) that no miss ruled out.
+- `if ((wrong | e->wrong) == 7) break;`: the older shots contradict the newer ones: they switched
+- `void SkipRuledOutModes(LagRecord_t* r, int index, Vec_t eye) noexcept`: Ours: side 1 / 2 mode 0 (feet = eye, zero desync) is skeet's guess after a round-start / freestanding tie or on a fresh slot, and it missed 6 of 9 resolver-decided shots on 12-01 (other modes 6 of 47). Try both +-maxd first: re-pose our scan copy to mode 1 (or 2 when 1 has an unanswered miss), and keep mode 0 only once both have a miss no hit has cleared (bucket R+0x10+0x24*side, miss time of mode m at +0xC+8*m, cleared on a hit). The shot entry copies the record, so skeet's miss feedback steps on from the mode we actually shot. Before that, what earlier shots in the same situation showed (ShotMemory). Without any: a mode that a miss of the last 5 s ruled out (shot, or crossed by the bullet: OnShotMissed) gives way to one that is still possible. A layer match is newer evidence than both, so it stays.
+- `const int first = mode ? 3 - mode : 1, second = mode ? 0 : 2;`: the other side before no desync
+- `struct Window_t { int earliest, latest, dead; float now, lat; };`: Record sim ticks the server accepts right now (lagcomp_select_records 0x433AEBA8).
+- `const float deadTime = static_cast<float>(static_cast<int>((ws->serverTick + ws->dtSend) * interval - unlag));`: the server's deadtime truncated to whole seconds, as skeet (and the server's int deadtime) do
+- `bool MatricesUsable(const LagRecord_t* record) noexcept`: Skeet sets "matrices valid" when its bone build returns any count; a partial / NaN build still gets the flag. Require every hitbox matrix to be finite (Skeet-hook-source rework, complete_hitbox_matrices).
+- `int ValidRecords(int index, const Ws_t* ws, const LagRecord_t* out[32]) noexcept`: The player's records inside the window at the current curtime, newest first, stopping at a teleport (> 64 u) or at the first record older than the window.
+- `if (record->simTick > latest || !MatricesUsable(record)) continue;`: only "matrices valid": 0x100 is set on every live record (seen with lag_records), so it is not "duplicate tick"
+- `bool FallbackTick(std::uint8_t* obj, int index, const Ws_t* ws, int& tick) noexcept`: No record in the window: skeet's fallback tick (docs/cpp_ragebot_native_parity_re.md Q3.5), the newest record's sim tick clamped into [max(earliest, dead), latest]; the restore then copies or extrapolates the ring from it. ponytail: native's "moving and lastSnapshotTick - newest.recv > 2" skip is left out (recv isn't mapped in lag_record_t); a dropped stale tick just makes the restore extrapolate it.
+- `bool RestoreRecord(std::uint8_t* obj, Ws_t* ws, void* player, int index, int tick, LagRecord_t& out, std::uint`: skeet's lagcomp_restore_record 0x4336C53B (Q3.1): builds the record for `tick` from the ring into `out`, with the resolver retag, interpolation, in-air LC-break prediction and extrapolation. False = the tick is dropped.
+- `const std::uint32_t cur = At<std::uint32_t>(0x4346DB1Cu);`: at-targets EHandle
+- `struct Overshoot_t`: ---- Tickbase-jump overshoot ("jitter fix", docs/riptide_desync_beyond_max_re.md) ---- Standing, the server clamps feet to eye +- max and THEN steps them toward the old LBY by 100 deg/s * dt. A cmd after a forward tickbase jump (DT recharge, hide shots / defensive shift, loss) has dt = the whole gap, so for that one record the feet sit min(|old LBY - eye|, max + 100 * dt) from the eye (~80-90 deg), past skeet's variants; the same cmd snaps LBY to the eye. We build that pose and scan it instead of the record's own.
+- `int seenTick = INT_MIN;`: newest record's sim tick when we last read the entity
+- `float seenLby = 0.f;`: LBY at that record
+- `const LagRecord_t* record = nullptr;`: the flagged record (pointer + tick: ring slots get reused)
+- `float extra = 0.f;`: degrees past the outer variant, signed
+- `constexpr bool USE_OVERSHOOT = false;`: Our additions on top of skeet's ragebot. Off: the user found the rebuild worse than base skeet, so it runs as close to skeet as we know; turn one back on only with shot-log numbers showing it helps.
+- `constexpr bool USE_OVERSHOOT = false;`: ObserveOvershoot: the jitter-fix pose
+- `constexpr bool USE_EXTRAPOLATION_FILTER = false;`: ExtrapolationPredictable: skip "unpredictable" extrapolation
+- `const HbMatrices& PoseMatrices(int index, const LagRecord_t* record) noexcept`: The matrices to scan for a record: the overshoot pose when it is flagged, else skeet's resolved pose.
+- `void ObserveOvershoot(int index, void* player) noexcept`: Run once per tick per enemy: read LBY / eye for the newest record and flag it when it is an overshoot.
+- `if (TimeToTicks(Field<float>(player, simOff), interval) != r0->simTick || o.seenTick == r0->simTick) return;`: the entity's netvars must belong to the newest record, and each record is judged once
+- `const int gap = r0->simTick - r1->simTick;`: ponytail: only gaps > 16 ticks (sv_maxusrcmdprocessticks) prove a jump; shorter ones look like a normal choke and are not tried. dt is taken as the whole gap (one cmd), the upper bound.
+- `&& (Field<int>(player, Offsets().flags) & 1);`: FL_ONGROUND
+- `const float d = YawDiff(prevLby, eye);`: outer variant on the old LBY's side
+- `if (extra < 5.f) return;`: the variants already cover it
+- `std::memcpy(o.mat, v->hbMat, sizeof(o.mat));`: Whole model turned about the origin by the extra yaw. ponytail: head / neck (hitboxes 0, 1) stay at the variant's place, since the Riptide bone clamp keeps the head within ~3 u of the eye plane; arms are turned although the clamp pulls them back partly.
+- `bool Extrapolate(Ws_t* ws, void* player, LagRecord_t& out) noexcept`: skeet's lagcomp_extrapolate_record 0x43387BCE: copies the newest record (or fills one from the entity), simulates it forward by the player's choke pattern, rebuilds matrices and desync variants. Flags 0x20 = it moved the record.
+- `bool ExtrapolationPredictable(int index, const LagRecord_t& out) noexcept`: Skeet extrapolates with no confidence check. Skeet-hook-source's "Extrapolation rework" (extrapolation_model.cpp accepts / fit_extrapolation_motion) refuses when recent motion doesn't predict itself. Light version: predict the newest record from the one before it (its velocity turned at the earlier turn rate), and turn that miss plus the turn-rate change into an uncertainty over the extrapolated time; > 8 u, > 16 ticks or > 0.2 s = don't trust it. ponytail: horizontal only and no physics re-sim (skeet's own sim handles gravity); the full fit replaces 0x43387BCE.
+- `? wrap(heading(newer->velocity) - heading(older->velocity)) / (g * dt) : 0.f; };`: rad/s
+- `const float t = gap[0] * dt;`: holdout: r[1] -> r[0]
+- `if (!(positionError <= 4.f && velocityError <= 40.f)) return false;`: also rejects NaN
+- `int ChooseRecords(std::uint8_t* obj, const LagRecord_t* const valid[32], int count, const LagRecord_t* out[5])`: Which valid records to scan: g_lc_record_budget[accuracy boost] = {1, 1, 3, 2, 5}, newest, oldest, then between.
+- `void BuildBoxes(const StudioBox_t* studio, int count, const Matrix3x4_t* matrices, bool perHitbox, std::vector`: Hitbox boxes from a matrix set: per hitbox (lag records) or per bone (live SetupBones).
+- `struct { bool set; int ret; float damage; int hitPlayer, hitAny, hitgroup; float fraction; std::uint32_t flags`: What skeet's autowall gave back for the first point of the tick (diagnostics).
+- `float Damage(Ws_t* ws, void* local, void* player, Vec_t point, int group, float minDamage) noexcept`: Skeet's autowall from our eye to `point`; damage on `player` after armor, or 0.
+- `if (ret <= 0 && data.damage <= 0.f) return 0.f;`: The autowall only returns damage for a player hit; the trace's entity field may not be at the offset we assume, so trust the return value and the damage it computed.
+- `return bullets * std::floor(ScaleDamage(player, data.damage, data.winfo.armorRatio, group));`: Scale by the aimed point's hitgroup, as skeet does (scale_damage_bullets); the trace's own hitgroup field reads as 0 here (our trace layout is off), and would skip the head x4.
+- `bool MultipointPoint(std::uint8_t* obj, const Ws_t* ws, Vec_t center, Vec_t offset, Vec_t& out) noexcept`: Skeet's multipoint placement (rage_scan_record 0x4335E4D4 / 0x4335EB02, docs/skeet_rage_modding.md 1.2), for the point P = C + offset at full radius. The slider is a cap (Auto = 1.0); the actual scale shrinks the point toward the centre by how far outside the spread circle (cone * D * hc^2) it sits. False: P is inside the circle, drop it.
+- `if (ws->flags & 0x4000) { out = center + offset * cap; return true; }`: nospread
+- `const float seg = d + 60.f;`: distance from P to the segment eye -> C + dir * 60 (dist_point_segment 0x4338590E), t along it in units
+- `int AutoMinDamage(const Ws_t* ws, int health, float weaponDamage) noexcept`: Skeet's "Auto" minimum damage (docs/skeet_rage_modding.md 1.3): fast weapons accept low damage, slow ones need up to iDamage - 1, then lowered to what still kills in the same number of shots.
+- `using CycleFn = float(__thiscall*)(void*, int);`: C_WeaponCSBase slot 433 GetCycleTime(alt), float in st0
+- `float RequiredHitchance(std::uint8_t* obj, const Ws_t* ws) noexcept`: Within 10 commands of an exploit shot (ws.flags 0x8000000) skeet uses the double tap hitchance when it is set.
+- `bool Pick(std::uint8_t* obj, Ws_t* ws, void* cmd, Candidate_t& best, int& bestIndex, int onlyIndex = 0, int ma`: The scan: best target / point from Eye(ws), by the menu's hitboxes, multipoint, min damage and hitchance. No aim, no buttons, no shot state; false (and a status line) when nothing qualifies. `max_records` caps the lag records scanned per player (1 = newest only, for the Early / probe rescans).
+- `using FirearmFn = bool(__fastcall*)(int);`: skeet's item_is_firearm: every gun plus the taser (ws+0x124 is NOT the weapon type, it reads garbage live)
+- `static thread_local std::vector<Box_t> sets[4];`: sets[0] = the scanned pose, sets[1..3] = its desync variants (safe point)
+- `struct { int entities = 0, alive = 0, enemies = 0, boned = 0, records = 0, unpredictable = 0, points = 0, dama`: Where the scan drops players / points, shown when nothing is picked.
+- `if (Field<int>(player, n.team) == Field<int>(local, n.team)) continue;`: ponytail: mp_teammates_are_enemies ignored
+- `if (const int targetDamage = TargetMinDamage(index); targetDamage >= 0) minDamage = static_cast<float>(targetD`: skeetsdk.rage_target_damage
+- `if (ws->itemId == 31) minDamage = static_cast<float>(health);`: taser must kill
+- `const int plistBody = reinterpret_cast<Plist_t*>(PLAYER_LIST)[index].preferBody;`: plist "Override prefer body aim": 1 off, 2 on, 3 force (no head points); 0 = the menu's Prefer body aim
+- `const int plistSafe = reinterpret_cast<Plist_t*>(PLAYER_LIST)[index].safePoint;`: Safe point: plist override (2 on, 1 off), else the force key requires it and Prefer makes it win.
+- `const LagRecord_t* valid[32];`: Poses, as skeet (docs/cpp_ragebot_native_parity_re.md Q3.6): while the server rewinds this player, the ticks of the chosen records (point base 4), or the fallback tick (base 0), each rebuilt by skeet's lagcomp_restore_record; else its extrapolated record. No record: the player is skipped (native has no live pose).
+- `bool inAir = false;`: in-air LC-break prediction: prefer body (t->cfg.prefer_body)
+- `alignas(16) static LagRecord_t restored[2][65][5];`: per player (game thread only): the shot entry copies the winner later. Rescans (max_records 1) get their own bank so they don't overwrite the main scan's winner.
+- `if (!RestoreRecord(obj, ws, player, index, ticks[k], rec, of)) continue;`: dropped
+- `if (of & 0x40) { if (k != 0) break; pf |= 0x20; inAir = true; }`: first tick only, then stop
+- `if (USE_EXTRAPOLATION_FILTER && !ExtrapolationPredictable(index, extrapolated[index])) { ++diag.unpredictable;`: our own confidence filter (skeet has none): off for skeet parity
+- `if (USE_OVERSHOOT) ObserveOvershoot(index, player);`: our jitter-fix pose (skeet has none): off for parity
+- `static thread_local std::vector<std::pair<float, Candidate_t>> found;`: damaged points of one pose, by key
+- `bool duplicate = false;`: a record with the same origin and resolver pose as one already scanned gives the same points
+- `if (needSafe && setCount == 1) continue;`: nothing can be proven safe on this pose
+- `for (const Box_t& box : boxes)`: Points: hitbox centers, plus multipoint on head / chest / stomach capsules.
+- `if ((multipoint & bit) && box.radius > 0.f && (box.group == GROUP_HEAD || box.group == GROUP_CHEST || box.grou`: multipoint on every scanned record, as skeet (the hitchance estimate below stays capped per pose)
+- `const bool lethal = c.damage >= health;`: Skeet's point key without the hitchance / safe parts: fewer shots to kill, then damage; prefer body when it is lethal and the menu asks.
+- `std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });`: The scan estimate (32 rays x 15 boxes x up to 4 sets) only for this pose's best points by that key, until one passes: running it on every damaged point of every record dropped the game to 5 fps.
+- `constexpr int MAX_HITCHANCE_POINTS = 4;`: Safe point: the head and its 3 multipoints alone can fill that list, so the safe body point behind them was never tested and an unsafe head won. Chest / stomach points get their own 4 tries then. Once this scan has run 2 ms the two lists share the 4 (3 + the best body point), so a slow tick costs no more estimates than without the extra list.
+- `const int hcSets = needSafe ? setCount : 1;`: need_safe: only the all-variants estimate counts; want_safe: it just has to hold too
+- `c.hitchanceStopped = c.hitchance;`: the estimate already uses the stopped table; FinalHitchance refines both
+- `const float score = found[k].first + (wantSafe && c.safe ? 200000.f : 0.f) + (hcOk ? 5000.f : 0.f);`: safe first when preferred (skeet takes the best safe point over an unsafe one), then hitchance ok
+- `if (hcOk && (!wantSafe || c.safe)) break;`: the best point that can fire; later ones rank lower
+- `bool SafeSetHit(const std::vector<Box_t>& set, Vec_t eye, Vec_t dir, float range, int pointGroup, float minMul`: Safe-point rule for one desync set (rage_final_hitchance per-seed job, docs/skeet_spread_re.md 3.6): head points need the head capsule hit with no chest / stomach capsule in front of it; other points any capsule whose group multiplier is >= min_mult.
+- `float ApproxFinalHitchance(std::uint8_t* obj, Ws_t* ws, const Candidate_t& c, int index, float required, bool `: Skeet's shot gate, rage_final_hitchance 0x4341B4C2 (docs/skeet_spread_re.md 3): 64 seeds from the now table (entries 0, 2, ..., 126), or 32 from the stopped table in the Early rescan (`early`) / 32 for players in the obj+0x1AC mask; per seed a 60-unit precheck, then a damage test; early abort budget; ratio of hits / samples. ponytail: skeet traces each seed with a full fire-bullet sim against the player with the record applied; we take the first hitbox the ray hits on the pose and autowall to it. The teammate-in-cone block (needs an engine trace) and the shotgun pellet path are not done.
+- `if (ws->flags & 0x4000) return 1.f;`: nospread
+- `float minMult = 0.f;`: taser: any hit
+- `const auto shots = [&](float damage) { const int d = static_cast<int>(damage); return d > 0 ? std::max(1, (c.h`: the smallest group multiplier that still kills in as many shots as the aimed point (3.5)
+- `if (group >= 0 && Damage(ws, local, player, eye + dir * (range * fraction + 2.f), group, c.minDamage) >= c.min`: 2 u past the entry point: a trace ending exactly on the hitbox surface often misses the player, which read as 0 damage on every seed (hc 0.00 while stopped and scoped on a visible head).
+- `if (samples - hits > budget) break;`: already failing: skeet aborts and reports 0
+- `float NativeHitchance(std::uint8_t* obj, Ws_t* ws, const Candidate_t& c, int index, float required, bool early`: The shot gate: skeet's own rage_final_hitchance 0x4341B4C2 (docs/cpp_ragebot_native_parity_re.md Q1.5). It applies the record to the entity itself (backup / apply / restore inside) and runs the full fire-bullet sim per seed, the teammate-in-cone block and the body fallback. It reads the spread tables and cmd number the native tick would have built at obj+0xD1C / 0x111C / 0x1C4, so ours are copied in first. The live pose (no record) keeps our approximation: the native function needs a real ring record.
+- `static Target_t t;`: 0x1190 B, game thread only
+- `t.best.flags = c.needSafe ? 1u : 0u;`: bit 1 = the 3-variant safe test
+- `if (early) flags |= 8u;`: stopped table, 32 seeds, no teammate block / body fallback
+- `float ExactHitchance(std::uint8_t* obj, Ws_t* ws, const Candidate_t& c, int index, float required, bool early)`: Every game seed through skeet's own test: it reads n = 64 entries (32 when early or the per-player fast bit, obj+0x1A4) at stride 128 / n, so each call gets the next n seeds at those entries, 256 / n calls. Required 0 = no early abort, the true hits / samples, and no failure side effects (0x40, body fallback); the caller compares. Stops once the 256-seed answer is decided either way. Two stages: after the first 64 (skeet's own, FullSeedOrder) it also stops when they are further than 3 standard errors from `required` (16 points at 50%, 10 at 90%). About half the rays; same decision as all 256 in 200k simulated situations at every setting (docs/hitchance_seeds_math.md 5), but not proven exact. ponytail: skeet's accuracy-boost body fallback (prefer body for 3 builds after a failed head check) no longer triggers in this mode; the teammate-in-cone check runs once per call.
+- `if (ws->flags & 0x4000) return 1.f;`: nospread
+- `const bool fast = (At<std::uint64_t>(obj, 0x1AC) >> (index & 63)) & 1;`: Must be the same bitset rage_final_hitchance reads (0x4341BBD8): obj+0x1AC. Reading 0x1A4 (left set by skeet's own tick) picked 32 seeds here while native used 64, so half the table it read was zero spread.
+- `const float margin = 3.f * std::sqrt(std::max(0.f, required * (1.f - required)) / 64.f * (192.f / 255.f));`: 3 * sqrt(p (1 - p) / 64 * (256 - 64) / 255): the spread of a 64-of-256 estimate when the true value is `required`
+- `if (sum >= required * calls) return sum / calls;`: passes regardless
+- `if (sum + static_cast<float>(calls - k - 1) < required * calls) return sum / calls;`: can't pass
+- `if ((k + 1) * n == 64 && std::fabs(sum / (k + 1) - required) > margin) return sum / (k + 1);`: clear after stage 1
+- `bool PickQuiet(std::uint8_t* obj, Ws_t* ws, void* cmd, Candidate_t& best, int& index, int onlyIndex = 0,`: Pick for a hypothetical ws (probe, quick stop Early) without touching the real tick's status line; the scan's own status goes to `scan_status` when given.
+- `const bool found = Pick(obj, ws, cmd, best, index, onlyIndex, 1);`: rescans: newest record only
+- `copy.eye.z += eyeHeight - copy.eyeHeight;`: eye_height = eye.z - origin.z
+- `float MinInaccuracy(const Ws_t* ws) noexcept`: weapon->GetInaccuracyStand / GetInaccuracyCrouch(mode), vtable +0x6CC / +0x6D0, picked by FL_DUCKING (rage_createmove 0x433572A1, docs/skeet_rage_stage2_answers.md 2).
+- `float ScopedHitchance(std::uint8_t* obj, const Ws_t* ws, const Candidate_t& c, int index, float required) noex`: "On hitchance fail" auto scope: the hitchance this shot would have scoped and stopped, on the same seeds as the unscoped check. Scoped spread = CSWpnData +0x140 [1] (GetCSWpnData slot 461, GetSpread's table), scoped base inaccuracy = GetInaccuracyStand / Crouch(1). Run as the native stopped check (bit 8: 32 seeds, no body fallback, no 0x40), so it has no side effects on the tick. 1 = unknown (no record): scope as before.
+- `float simAccurate = -1.f, simSpeed0 = -1.f;`: Quick stop Early (opt 1): brake with skeet's movement sim (movement_sim_* 0x433B0D5C / 0x433CE0FE / 0x433D7606, docs/skeet_rage_stage2_answers.md 5) until the accurate speed (<= 14 ticks), then rescan the target from there. Skeet's movement sim braking from the current state until the weapon's accurate speed (<= 14 ticks): the number of brake ticks, `state` left at the braked position. -1 = no local player / weapon.
+- `float simAccurate = -1.f, simSpeed0 = -1.f;`: last SimulateBrake inputs (stop trace)
+- `int simFail = 0;`: 1 no local / weapon, 2 accurate speed out of range
+- `__declspec(naked) float __cdecl AccurateSpeed(void* )`: weapon_accurate_speed 0x433F0C03 (__thiscall, weapon in ecx) returns in xmm0, not st0: this thunk moves it to st0 so the C++ call is a plain cdecl float call (and the compiler treats every volatile register as clobbered).
+- `__declspec(naked) float __cdecl AccurateSpeed(void* )`: weapon
+- `const Vec_t start{ ws->absOrigin.x, ws->absOrigin.y, ws->absOrigin.z };`: sim_init's start origin
+- `const int simTickbase = *reinterpret_cast<const int*>(state + 0x20);`: skeet 0x433565B8 (docs/skeet_rage_stage2_answers2.md 2): the ws takes the sim's tickbase (+0x20), eye = origin + view offset z (+0x30), duck (+0x2C), m_fFlags (+0x1C) and on-ground; curtime = sim tickbase * ivl, restored after.
+- `const bool hittable = PickQuiet(obj, &braked, cmd, best, index, target)`: skeet: rescan, then the final check with flag 8 (stopped table, 32 seeds)
+- `void ForceFakeDuck(const Ws_t* ws, int target) noexcept`: Quick stop option "force fake duck" (0x20), rage gate 0x43357320 (docs/skeet_rage_stage2_answers2.md 4). Runs whether or not the stop itself was requested; skeet's own slot 0x433EDCA9 keeps the masks fakeduck_force_check reads.
+- `const auto buttons = *reinterpret_cast<const int*>(ws->cmdCopy + 0x30);`: ws+0x44
+- `|| static_cast<std::uint8_t>(ws->movetype) != 2 || !(ws->flags & 0x40000) || (buttons & 6)) return;`: IN_JUMP | IN_DUCK
+- `int shiftLimit = 0;`: Discharge stop (ours, docs/skeet_tickbase_shift_re.md Q3 / Q4): with double tap charged, g_move_flags 0x100000 makes exploit slot 5 shift without a shot; slot 7 then sends the charge as extra commands, each braked by skeet's movement, so the server runs the whole stop in one tick. Only when the brake still needs several ticks at this speed (a slow peek keeps its DT) and nothing can fire this tick. Needs an unchoked tick: the shift adds maxproc - choked - 1 commands. The shift size: skeet always sends the whole charge; two call patches (docs/skeet_tickbase_shift_re.md 7) clamp n to shift_limit for one shift, so the discharge spends only the ticks the brake needs and recharges just those. 0 = skeet's own n.
+- `int shiftUsed = 0;`: n the slot 7 stub actually shifted (stop trace; proves the patch ran)
+- `void* exploitObject = nullptr;`: E (vtable 0x4346EDD4), captured by the slot 7 stub
+- `int shiftClampState = 0;`: 0 untried, 1 patched, -1 failed (patched at load, before skeet bakes its CRC)
+- `bool dischargeAllowed = true;`: slot 7, called at 0x43359EFC: eax = n (> 0), edx = E, caller's [esp+24h] = n. Re-does the 14 replaced bytes (E.flags &= ~8; E+0x124 = 0.5f). On our clamped shift E+0x124 = 0: that float blocks recharging and nothing in skeet counts it down (section 7 (d)), so our discharge re-arms DT after the k ticks.
+- `bool dischargeAllowed = true;`: skeetsdk.discharge_stop(bool), off while ideal ticking (dt_mode_switch.lua)
+- `bool scopeOnFail = false;`: this tick's "On hitchance fail" auto scope mode (rage_hooks.cpp sets it)
+- `bool extraFullStop = false;`: our discharge shift: make every extra cmd full_stop (set by KeepDischargeSend)
+- `mov  dword ptr [edx + 124h], 3DCCCCCDh`: 0.1 s: recharging right away spent ~4 ticks before the shot
+- `mov  dword ptr ds:[43468488h], 0`: dt_opts 0: opts 0x9D & ~0xE -> full_stop per extra cmd (doc 8)
+- `or   dword ptr ds:[434759C0h], 8`: g_move_flags stop bit
+- `__declspec(naked) void Slot5Clamp()`: slot 5, called at 0x433666AB: ecx = n_pre, caller's [esp+18h] = choked, [esp+20h] = choked + 1 + n (the {cmd, tickbase} prediction ring), clamped the same way. Replaces 11 bytes.
+- `__declspec(naked) void StopDecisionOr()`: per extra cmd stop decision, call at 0x4335B439 (replaces `or dword [43468488h], 4`, 7 bytes): on our discharge shift skip the OR, so dt_opts stays 0 and every extra cmd takes full_stop instead of the 0.34 slow path (docs/skeet_tickbase_shift_re.md 8.1). eax (new g_move_flags) and esp must survive; flags are dead.
+- `bool partialChargePatched = false;`: slot 5 full-charge compares `cmp reg, [edi+0FCh]` (charged >= needed) at 0x43366A3E (eax, 0x100000 request) and 0x4336708C (ecx, shift-tick ring), docs/skeet_tickbase_shift_re.md 7 (c): on our discharge cmd compare with 1, so a partial charge still shifts. Flags from the cmp survive ret for the jl after the call.
+- `bool InstallShiftClamp() noexcept`: Both or neither: a clamped slot 7 with an unclamped slot 5 ring would mispredict the tickbase.
+- `static constexpr std::uint8_t AROUND[] = { 0x83, 0xC8, 0x08 };`: 0x4335B436 or eax, 8
+- `std::uint8_t* ExploitObject() noexcept`: E from skeet's feature list (begin / end at 0x434757A0 / A4), by its vtable; slot 7 also stores it once it runs.
+- `constexpr int DISCHARGE_MIN_BRAKE_TICKS = 3;`: Shift only when the brake still needs this many ticks at the current speed; below it a plain stop is as fast.
+- `int dischargeCmd = -1;`: cmd the shift was requested on: fake lag must still send it (KeepDischargeSend)
+- `bool dischargedTick = false;`: this tick requested the shift (status line)
+- `const char* dischargeWhy = "-";`: why this tick did / didn't discharge (stop trace)
+- `int dischargeBrake = -1;`: brake ticks the sim predicted this tick
+- `std::uint8_t* e = ExploitObject();`: DT on (E.mode, E+0xF4 = 1) with any charge: ws->exploit_mode is 0 below a full charge, slot 5's full-charge compares are patched for our discharge (ChargeCompare*)
+- `if (!(ws->flags & 0x400)) return no("not-ready");`: weapon still cycling (bolt / reload): braking now is lost, Move between shots speeds us back up before it can fire
+- `const int room = std::min(charged, At<int>(e, 0x100) - ws->choked - 1);`: this command brakes too, so k extra commands make k + 1 brake ticks in one server tick mid-choke: the packet is forced out (KeepDischargeSend) and slot 7 fits at most maxproc - choked - 1 extra cmds
+- `moveFlags = (moveFlags & ~0x400u) | 0x100000u | 0x200u;`: shift request, send this tick
+- `void QuickStop(std::uint8_t* obj, Ws_t* ws, void* cmd, const Candidate_t& best, int target, float requiredHc) `: Quick stop, rage side (docs/skeet_rage_stage2.md 2 (c)): only the request bits in g_move_flags. Skeet's movement feature (0x433D1F99, runs after the ragebot) brakes, slow-walks, ducks and honours the molotov option itself.
+- `if (static_cast<std::uint8_t>(ws->movetype) != 2) return;`: MOVETYPE_WALK
+- `if (ws->itemId == 31 && !(opts & 0x40)) return;`: taser
+- `if (opts & 8)`: move between shots: stop only 0.4 s before the gun is ready
+- `if (target <= 0) return;`: predictive stop (no target yet): just the brake
+- `if ((opts & 2) && LocalPlayer())`: Duck: the shot from the crouched eye (abs origin + 46) still does min damage -> movement ducks instead
+- `if (!discharged && best.hitchance < requiredHc && onGround && ws->weapon && std::fabs(ws->inaccuracy - MinInac`: hitchance fails although the inaccuracy is already at the weapon's floor: slow-walk instead of a full stop
+- `void RecordShot(std::uint8_t* obj, Ws_t* ws, const Candidate_t& best, int index) noexcept`: skeet's shot entry for the fired target (docs/skeet_rage_stage2_answers2.md 5): rage_aim_fire_event (Lua aim_fire) and rage_record_shot, which copies a whole target_t; shot_miss_analyze later ray-tests its record matrices and feeds resolver_next_mode. They read only this struct and ws, not skeet's target pool.
+- `static Target_t target;`: 0x1190 B, game thread only
+- `target.best.flags = (best.safe ? 1u : 0u) | best.pointFlags | (best.extrapolated ? 0x10u : 0u);`: skeet's point flags (docs/cpp_ragebot_native_parity_re.md Q2): 1 safe, 4 tick from lagcomp_select_records, 0x10 extrapolated. Bit 4 is what lets shot_miss_analyze retag the missed side / mode's ring records (mode + 1) and rage_record_shot run its mismatch prediction: without it the resolver kept shooting the missed mode. 8 / 0x10 / 0x20 come from lagcomp_restore_record's out flags (interpolated / extrapolated / in-air LC break).
+- `if (best.record) std::memcpy(target.record, best.record, sizeof(target.record));`: live pose: no record, so the miss analysis can't blame the resolver for that shot
+- `if (target.tick <= 0)`: Lua aim_fire's `tick`: -1 (newest record / live pose, no backtrack) made scripts print tickcount - tick as a huge backtrack. Show the pose's own tick there; skeet's shot record keeps -1, as before.
+- `auto& pending = shotMemory[index].pending;`: out of the pending list whatever the reason, so a later hit isn't credited to this shot
+- `memory.hitsSeen = 0;`: skeet clears its hit counter right after this
+- `if (*reinterpret_cast<const std::uint32_t*>(shot) & 0x1E) return;`: lag compensation may have failed
+- `if (!(crossed >> mode & 1)) return;`: spread: it says nothing about the pose
+- `for (int m = 0; m < 3; ++m)`: skeet notes the shot mode itself
+- `int shotShiftLimit = 0;`: Fake lag (#26) runs after the ragebot and re-decides sending; slot 7 shifts only on a sent packet, so on the discharge command the send and the 0x100000 request are put back after it. DT shot size cap (skeetsdk.dt_shot_ticks, per weapon from Lua): on a shot command, slot 7 shifts at most this many ticks instead of the whole charge (same clamp as the discharge stop), so fewer ticks are spent and recharged.
+- `void HitchanceBench(bool exact, double& avgUs, double& maxUs, int& calls, bool reset) noexcept`: avg / max microseconds per final hitchance check and the number of checks, for 64 (exact false) or 256 seeds
+- `extraFullStop = false;`: re-armed by KeepDischargeSend right after, only on the discharge cmd
+- `std::uint8_t* e = ExploitObject();`: only a real DT shot: not hide shots / defensive shifts, nor attack held while the gun can't fire
+- `struct { int left = 0; int startCmd = 0; } stopTrace;`: Stop trace, %TEMP%\madrillasense_stop.log: from the tick a quick stop starts until the shot (or 32 ticks), one line per tick, so a log shows whether the stop / discharge braked us or the shot only went out on a DT shot. start   plain | discharge k +N      speed, inaccuracy, stop bit, shift = n slot 7 shifted since last tick, E charged / needed / block FIRED   "dt-window" = ws 0x8000000 (within 10 commands of an exploit shot)
+- `const char* why = std::exchange(dischargeWhy, "-");`: "-" = DischargeStop didn't run (no stop request)
+- `shiftLimit = 0;`: never carries into a DT shot
+- `struct Timing_t`: how long this tick took, appended to whatever status line it ends with
+- `At<std::uint32_t>(obj, Rage::Obj::FLAGS) &= ~Rage::Obj::FLAG_SHOT;`: skeet's tick rebuilds these; ours too
+- `auto& moveFlags = At<std::uint32_t>(Addr::MOVE_FLAGS);`: skeet's rage start: clear this tick's stop / accurate / duck bits, remember "stop was requested last tick" (0x4000)
+- `At<std::uint64_t>(obj, 0x1AC) = 0;`: obj+0x1AC: players rage_final_hitchance checks with 32 seeds. Only the native tick sets it; stale bits would stick forever while the rebuild runs, so start every tick empty (64 seeds for everyone).
+- `struct SeedsBack_t { int seeds; ~SeedsBack_t() { hcSeeds = seeds; } } seedsBack{ hcSeeds };`: Gun not ready on either clock (after a shot): no hitchance check this tick can gate a shot, and after a miss they all fail on the recoil, so now + stopped + scoped + braked ran as 256-seed sims every tick (10-17 ms). Skeet's 64 seeds are plenty for quick stop / auto scope until it is ready.
+- `if (std::strncmp(status, "no target", 9) == 0 && !(moveFlags & 8))`: Predictive stop (ours; native only tests Early on a target it already has): nobody is hittable now, but someone is from where the brake would leave us -> start braking now, so a peek arrives slow and the shot goes on the first visible tick instead of after the stop (~0.1-0.2 s, worse with ping).
+- `lastTarget = bestIndex;`: 0x4346DB1C is the anti-aim "at targets" EHandle (aa_update_target), not the rage target: leave it alone. Native sets the aim point pair whenever it has a point; pred_compute_shoot_pos 0x433B5D93 poses the head pitch at it for 10 commands (docs/skeet_rage_modding.md 1.5b).
+- `best.hitchance = FinalHitchance(obj, ws, best, bestIndex, requiredHc, false);`: The shot gate (skeet's final check) on the chosen point, replacing the scan estimate that picked it; and, when it fails, the same check on the stopped table (32 seeds) for quick stop: "hittable once stopped".
+- `if ((At<std::uint32_t>(obj, Rage::Obj::FLAGS) & 0x10) && best.hitchance < requiredHc) At<std::uint32_t>(obj, R`: rage_final_hitchance 0x4341C9B5: "hitchance failed" when the check is on this tick (0x10, set by RageHook)
+- `void* weaponOwner = local;`: Auto scope: scope first, shoot on a later tick.
+- `const int item = ws->itemId;`: Scoped weapons: snipers (CSWeaponType 5), AUG (8), SG 553 (39). ws->flags 0x40000 is set for pistols too, so it is not a "has a scope" bit. AWP 9, G3SG1 11, SCAR-20 38, SSG 08 40, AUG 8, SG 553 39
+- `if (At<std::uint8_t>(CFG_AUTO_SCOPE) && hasScope && n.scoped && !Field<bool>(weaponOwner, n.scoped)`: "On hitchance fail" (lua/autoscope_hitchance.lua): shoot unscoped when the current shot is within hitchance; when it isn't, scope only if the scoped (and stopped) shot would be (ScopedHitchance, same seeds)
+- `const float interval = IntervalPerTick();`: Double tap tickbase swap (rage_createmove 0x43354C93 / 0x43354E10, docs/skeet_rage_stage2_answers.md 4): shoot on the shifted clock when only it makes the shot possible. A: the gun is ready only there (ws.flags 0x4000000). B: the record left the window at the current tickbase but is inside it at the shifted one. Kept if we fire.
+- `const int* lastOutgoing = At<int*>(Addr::LAST_OUTGOING_CMD);`: rage_createmove 0x4334FB9E: no new shot while the previous shot command is still choked (unsent)
+- `if (ws->exploitMode == 2 && !(ws->flags & 0x40000000)) ws->flags &= ~0x400u;`: Hide shots (exploit mode 2) until skeet opens the shift window (ws.flags 0x40000000): never on the normal clock, never the revolver; the only shot is swap A below, whose 0x20000000 makes exploit slot 5 hide it (answers2 3).
+- `ws->flags = (ws->flags & ~0x400u) | savedCanFire;`: skeet's restore (0x433576DA): can-fire from the saved copy; tickbase and curtime only when no shot went out
+- `if (best.tick > 0)`: Backtrack: the server rewinds to tick_count - lerp ticks; skeet only writes it while the server would accept it (0x433560C9). A double tap needs nothing more: skeet's exploit feature (slot 5 0x4336663F) sees IN_ATTACK and schedules the shift (or chokes when we fired on a swapped tickbase, 0x20000000); the next tick fires shot two.
+- `if (swapped) ws->flags |= 0x20000000;`: What skeet's fire block does (0x43355E2E..0x43355F07, docs/skeet_rage_stage2_answers2.md 5), so anti-aim, fake lag, the exploit slots, logs and the resolver's miss feedback all see the shot.
+- `namespace`: ---- debug (debug_server.cpp runs these on the game thread inside a rage tick and renders them) ---- Each returns a JSON object as text; {"error": "..."} when the request can't be answered.
+- `for (std::uint32_t i = 0; i < std::min<std::uint32_t>(ring.count, 32); ++i)`: raw ring order from head (what ValidRecords walks: newest first)
+- `info.misses = *reinterpret_cast<const std::int16_t*>(state + 0xA8);`: low word, as DebugResolver
+- `for (int side = 0; side < 4; ++side) sideModes.push_back(state[0x10 + 0x24 * side]);`: R+0x10 + 0x24*side mode byte
+- `{ "lock", *reinterpret_cast<const int*>(state + 0xA0) }, { "remembered_shots", shotMemory[index].known.size() `: low word; the high one reads 0xFFFF
+
+## `skeet\rage_aimbot.hpp`
+
+- `namespace skeetsdk::Rage::Aimbot`: The C++ ragebot that replaces skeet's rage_createmove (vtable 0x43472A00 slot 4) when enabled. Stage 1: targets, hitboxes, multipoint, hitchance, damage scaling, point / target choice, firing and auto scope are ours; autowall is skeet's (0x43329D2B). Stage 2 (docs/skeet_rage_stage2.md): backtrack over skeet's own lag records (R+0x5D4) with the accuracy boost budget, safe point from their 3 desync variants, quick stop request bits (skeet's movement brakes), double tap hitchance (skeet's exploit feature charges and shifts). Plus extrapolation (lagcomp_is_active + 0x43387BCE), resolver retag, skeet shot entries (aim_fire / miss analysis), quick stop Early / Duck / force fake duck, DT tickbase swaps, hide shots (docs/skeet_rage_stage2_answers2.md).
+- `void Tick(std::uint8_t* obj, Ws_t* ws, void* cmd) noexcept;`: Runs one ragebot tick. `obj` is skeet's ragebot object (menu values are read from it).
+- `struct Probe_t { int target = -1; float damage = 0.f, hitchance = 0.f; bool hitchanceOk = false; };`: Dry run of the target scan with the eye moved to origin + `eye_height` (no aim, no buttons, no shot state): the best target from there, or target -1. For the fake duck: is there a shot from standing height?
+- `const char* LastProbeStatus() noexcept;`: why the last probe found / didn't find a target
+- `void OnShotMissed(const std::uint8_t* shot, int reason, const float* start, const float* dir) noexcept;`: Every miss skeet analyzed (reason 0 = resolver). On a resolver miss every other desync pose the bullet would have hit is wrong too (docs/nl_resolver_safepoint_re.md 6.2): it gets a miss time as well and goes into the shot memory. `shot` is skeet's shot entry, `dir` the bullet's unit direction; `start` / `dir` may be null.
+- `const char* LastStatus() noexcept;`: Debug line for the last tick ("" when nothing happened), for Lua.
+- `bool InstallShiftPatches() noexcept;`: Discharge-stop shift clamp (docs/skeet_tickbase_shift_re.md 7): two call patches in the exploit slots, inside the CRC range, so rage::Install applies them at load.
+- `void KeepDischargeSend(Ws_t* ws, bool request) noexcept;`: request: re-set 0x100000 too (only before exploit slot 5)
+- `void EndExploitExecute(Ws_t* ws) noexcept;`: after exploit slot 7: drop the request / extra_full_stop
+- `int ExploitMenuMode() noexcept;`: E+0xF4: 0 when DT / hide shots are off (any charge state)
+- `bool ExploitCharge(int& charged, int& needed) noexcept;`: E+0x104 charged ticks, E+0xFC ticks a full charge needs
+- `void SetScopeOnFail(bool on) noexcept;`: this tick: Automatic scope only when the unscoped hitchance fails
+- `void SetHitchanceSeeds(int seeds) noexcept;`: 64 = skeet's sampling, 256 = every game spread seed
+- `void SetShotShiftLimit(int ticks) noexcept;`: 0 = skeet's full shift on a DT shot
+- `void LimitShotShift(Ws_t* ws, const void* cmd) noexcept;`: after fake lag, before the exploit slots // after fake lag: force the discharge command out
+- `int LastTarget() noexcept;`: entindex the last tick aimed at, -1 none
+- `std::string DebugWindow(const Ws_t* ws);`: Live debug (debug_server.cpp, run on the game thread inside a rage tick): a JSON object as text, {"error": "..."} when it can't answer.
+- `std::string DebugWindow(const Ws_t* ws);`: lag window fields and result
+- `std::string DebugRecords(const Ws_t* ws, int index);`: one player's ring, in ValidRecords' walk order, with validity
+- `std::string DebugPlayers(const Ws_t* ws);`: entities 1..64: team, hp, dormant, ring size, lagcomp active
+- `std::string DebugConfig(std::uint8_t* obj, const Ws_t* ws);`: rage menu config, weapon / spread state, local player state
+- `std::string DebugResolver(int index);`: skeet's resolver state for a player (R fields + player list overrides)
+- `struct ResolverInfo_t { bool ok = false; int misses = 0, lock = 0, side = 0, mode = 0; float lastMiss = 0.f; }`: skeet's resolver state for a player, cheap enough for every ESP frame. ok = false: skeet has no state for them.
+
+## `skeet\rage_engine.cpp`
+
+- `constexpr std::size_t CLIENT_GET_ALL_CLASSES = 8;`: vtable slots (CS:GO, the build skeet targets)
+- `constexpr std::size_t CLIENT_GET_ALL_CLASSES = 8;`: VClient018
+- `constexpr std::size_t ENTLIST_GET_ENTITY = 3;`: VClientEntityList003
+- `constexpr std::size_t ENGINE_GET_LOCAL_PLAYER = 12;`: VEngineClient014
+- `constexpr std::size_t MODELINFO_GET_STUDIO_MODEL = 32;`: VModelInfoClient004
+- `constexpr std::size_t RENDERABLE_GET_MODEL = 8;`: IClientRenderable (entity + 4)
+- `constexpr std::size_t NETWORKABLE_IS_DORMANT = 9;`: IClientNetworkable (entity + 8)
+- `constexpr std::uintptr_t CURTIME_POINTER = 0x43467EB8u;`: skeet: float* -> globals->curtime
+- `struct RecvProp`: RecvTable / RecvProp (dt_recv.h).
+- `const char* name;`: 0x00
+- `int type;`: 0x04 6 = DPT_DataTable
+- `struct RecvTable* table;`: 0x28
+- `int offset;`: 0x2C
+- `return reinterpret_cast<void**>(cls->table->props[i]._08 + 0x18);`: RecvProp + 0x20
+- `const int setIndex = *reinterpret_cast<const int*>(hdr + 0xB0);`: studiohdr_t::hitboxsetindex
+- `const auto* set = reinterpret_cast<const int*>(hdr + setIndex);`: { nameindex, numhitboxes, hitboxindex }
+- `float IntervalPerTick() noexcept { return (*reinterpret_cast<float**>(CURTIME_POINTER))[4]; }`: globals +0x20 (curtime +0x10)
+
+## `skeet\rage_engine.hpp`
+
+- `#include <cmath>`: Minimal CS:GO engine access for the C++ ragebot (rage_aimbot.cpp): interfaces, live netvars, studio hitboxes, math. 32-bit, the game build skeet targets.
+- `inline Vec_t InverseTransform(const Vec_t& v, const Matrix3x4_t& b)`: World point into bone space (rotation is orthonormal: transpose).
+- `inline float SegmentDistance(Vec_t p1, Vec_t q1, Vec_t p2, Vec_t q2, float& s) noexcept`: Segment-segment closest approach (Real-Time Collision Detection 5.1.9): squared distance, and the parameter along the first segment in `s`.
+- `inline bool SegmentHitsCapsule(Vec_t start, Vec_t end, Vec_t a, Vec_t b, float radius, float& fraction) noexce`: Segment start..end against a capsule (a..b, radius): hit, and the fraction along the segment.
+- `inline bool SegmentHitsBox(Vec_t start, Vec_t end, const Matrix3x4_t& bone, Vec_t mins, Vec_t maxs, float& fra`: Segment start..end against an OBB given in bone space (mins..maxs): slab test, entry fraction.
+- `struct StudioBox_t`: Studio hitbox (mstudiobbox_t, 0x44 bytes).
+- `int bone;`: 0x00
+- `int group;`: 0x04
+- `Vec_t mins;`: 0x08
+- `Vec_t maxs;`: 0x14
+- `int nameIndex;`: 0x20
+- `Angle_t angle;`: 0x24
+- `float radius;`: 0x30
+- `struct Netvars_t`: Live netvar offsets (walked from the game's RecvTables once).
+- `bool Init() noexcept;`: interfaces + netvars; safe to call repeatedly
+- `int Netvar(const char* table, const char* prop) noexcept;`: Offset of `prop` in the RecvTable named `table` (nested tables walked), 0 if not found. Needs Init().
+- `void** NetvarProxy(const char* table, const char* prop) noexcept;`: Address of that prop's RecvVarProxyFn (RecvProp + 0x20) in the class whose root table is `table`, or null.
+- `void* Entity(int index) noexcept;`: C_BaseEntity* or null
+- `Angle_t ViewAngles() noexcept;`: the engine's view angles (your camera, not the anti-aim)
+- `const StudioBox_t* Hitboxes(void* entity, int& count) noexcept;`: Hitbox set 0 of the entity's studio model, or null.
+- `void SetCurtime(float time) noexcept;`: skeet's double tap swap moves curtime to the shifted tickbase
+- `void RandomSeed(int seed) noexcept;`: vstdlib
+
+## `skeet\rage_hooks.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `namespace skeetsdk::Rage`: Ragebot hooks (docs/skeet_rage_modding.md, "Hook points"): rage_createmove 0x4334F55F: void __fastcall(rage = obj + 8 @ecx, ws_t* @edx, local (?), CUserCmd*), retn 8. Reached through vtable 0x43472A00 slot 4. Runs inside skeet's CreateMove hook after engine prediction (docs/skeet_prediction_re.md), so ws is the predicted state. anim update + resolver 0x4340C971: int __fastcall(obj @ecx, player @edx (?), 1 stack arg), retn 4. Reached through vtable 0x43471D70 slot 2.
+- `constexpr std::uintptr_t LUA_TYPE_ADDRESS = 0x4343654Au;`: Lua C API in the mapped cheat image (same addresses ui_tabs / glove_tint use).
+- `float lastLerp = 1.f / 32.f;`: ws->lerp of the last rage tick, for the fake latency clamp
+- `std::atomic<bool> ownRage{ false };`: true: rage_aimbot.cpp runs instead of skeet's rage_createmove
+- `std::atomic<bool> manualFire{ false }, manualClick{ false };`: Manual fire (skeetsdk.rage_manual_fire, like Divinity's force shoot): Automatic fire works as set, and while you hold attack the ragebot also fires a forced shot (hitchance 0, min damage 1) at the best target. manual_click: this tick.
+- `int manualHeldCmd = 0;`: cmd_number whose shot DT held over from a click
+- `std::atomic<int> forceHc{ -1 };`: Force shot (Persistence port, skeetsdk.rage_force_shot): hitchance drops to force_hc once the weapon's accuracy (base stand / crouch inaccuracy / current inaccuracy, 1 = settled) reaches force_accuracy. -1 = off.
+- `std::atomic<bool> cmdShootPos{ false };`: Set by Lua per tick (anti_fakeduck_bypass.lua while fake ducking): rebuild the shoot position for this command.
+- `std::atomic<bool> standingProbe{ false };`: Set by Lua while the fake duck waits crouched: dry-run the scan from standing height every tick.
+- `std::atomic<bool> holdChoke{ false };`: Set by Lua on the fake duck cycle's mid-choke ticks: a shot must not send the packet (you are standing then). skeet sends on the fire tick (rage_createmove: !*sendpacket && byte_43468D7C -> *sendpacket = 1) and fakelag_on_shot 0x433A0EFE sets g_move_flags 0x200 "send this tick"; both are undone after the ragebot.
+- `constexpr std::uintptr_t FAKELAG_VTABLE = 0x43470390u;`: Fake lag (feature #26, after the ragebot #13) decides sending again: slot 4 fakelag_createmove 0x433A069B and slot 6 fakelag_on_shot 0x433A0EFE ("send this tick" on a shot). Both are wrapped to re-apply the hold. Feature slots 3..8 share rage_createmove's convention (ecx this, edx ws, 2 stack args, retn 8); slot 6's edx being ws is (?), so the hold only applies to the exact ws pointer the rage tick saw.
+- `const Ws_t* heldWs = nullptr;`: the command the hold is armed for (this tick's ws), else null
+- `std::atomic<int> massiveSide{ 0 }, massiveChoke{ 15 }, massiveOffset{ 120 };`: Massive fake (docs/massive_fake_research.md, jago-yaw's "Massive Fake Exploit"): choke to the limit and turn choked cmds 2.. by +-offset; the sent cmd keeps the anti-aim yaw. Server truth is a held ~58 deg desync with the networked LBY baited ~offset away. Lua re-arms it every setup_command (one-shot, like hold_choke).
+- `int massiveCmd = -1, massiveApplied = 0;`: cmd this tick's override is armed for, and its side
+- `bool massiveActive = false;`: last tick: 1 applied, for Lua's indicator
+- `constexpr std::uintptr_t AA_VTABLE = 0x4346F2E0u;`: AA feature #28, runs after fake lag #26 in slot 4
+- `constexpr std::size_t AA_SLOT = 4;`: aa_createmove 0x4332D1C6
+- `bool bodySuspended = false;`: skeet's micro-move (aa_micromove_roll, AA slot 2) runs while Body yaw is on. Any speed > 0.1 makes the server take the moving branch, which sets LBY = eye every cmd (docs/lby_update_re.md) and kills the LBY bait. The native (called from setup_command, Lua feature #10, before AA #28's slot 2) parks Body yaw at 0; AaHook puts the user's value back before skeet's anti-aim runs.
+- `std::atomic<int> fakewalkChoke{ 0 };`: fakewalk (below), one-shot per tick from Lua, 0 = off
+- `bool fakewalkActive = false;`: last tick: applied, for Lua
+- `if (fakewalkChoke.load() != 0) return;`: fakewalk held: it owns the choke (and no yaw flips on choked cmds)
+- `if (ws == heldWs && ws->cmdNumber == heldCmd) return;`: fake duck hold wins
+- `if (ws->exploitMode != 0 || Aimbot::ExploitMenuMode() != 0) return;`: DT / hide shots need the budget
+- `if ((ws->flags & 0x1000) || ((buttons & 1u) && (ws->flags & 0x400))) return;`: shot: skeet sends it
+- `const int serverLimit = *reinterpret_cast<const int*>(0x43469274u) - 1;`: ctx+0xFC = min(sv_maxusrcmdprocessticks2 slider - 1, fake lag Limit 1..15) (docs/choke_limit_re.md 1), and skeet force-sends after slots 4 / 5 / before 6 once choked >= it. Raise it to our choke so the fake lag Limit slider doesn't cap massive fake; the server slider (0x43469274, 16 on default servers) still does.
+- `int FakewalkLimit(int wanted) noexcept`: Fakewalk (supreme's Movement::FakeWalk, fakewalk.lua): choke every cmd up to the limit and send only there; the Lua side zeroes the move once friction alone needs the rest of the cycle to stop, so the sent cmd is ~0 speed. Same gates as massive fake (fake duck hold / DT / hide shots / shot win); fakewalk wins over massive fake. The server animates once per frame, on the packet's first cmd, so that cmd must be at 0 speed: skeet's body yaw micro-move (+-1.01 fwd under 2 u/s) is parked like massive fake does (NativeFakewalk, restored in AaHook).
+- `int FakewalkLimit(int wanted) noexcept`: The choke fakewalk will hold this tick (0: blocked). Lua reads it in setup_command to time the brake.
+- `if (*reinterpret_cast<const std::uint32_t*>(G_MOVE_FLAGS) & 0x40u) return 0;`: skeet's fake duck
+- `const int serverLimit = *reinterpret_cast<const int*>(0x43469274u) - 1;`: sv_maxusrcmdprocessticks2 - 1
+- `if ((ws->flags & 0x1000) || ((buttons & 1u) && (ws->flags & 0x400))) return;`: shot: skeet sends it
+- `ws->chokeLimit = limit;`: over the fake lag Limit slider (docs/choke_limit_re.md 1)
+- `static bool wasActive = false;`: The fake chams draw skeet's persistent fake animstate (A+0x1D8, slot 6, one Update per sent packet with the sent yaw, the LBY netvar and dt = the choke: what a stock client draws), so with Body yaw on in the menu they show massive fake's ~80 deg as is (docs/fake_chams_re.md). When it stops, force a re-seed (copy player A+0x238 = null) so Opposite body yaw doesn't read the massive-fake state.
+- `if (active) bodyYaw = 0;`: skeet's body yaw would drag choked cmds by 118 and choke extra sends
+- `if (!active || *ws->sendpacket || ws->choked < 2 || (ws->_04[0] & 4u)) return;`: ctx+4 bit 4 = skeet skips AA (grenade throw window, set in RageHook / faster toss): keep the real yaw, or the server throws the grenade on a choked cmd turned by the offset (sideways, off a wall, at your feet)
+- `float& yaw = *reinterpret_cast<float*>(static_cast<std::uint8_t*>(cmd) + 0x10);`: viewangles.y
+- `Aimbot::KeepDischargeSend(ws, false);`: after slot 5: the request would leak into the next tick;
+- `constexpr std::uintptr_t EXPLOIT_VTABLE = 0x4346EDD4u;`: Shift trace, %TEMP%\madrillasense_shift.log: wraps exploit slot 7 0x43359E37 (vtable 0x4346EDD4 + 7*4) and logs every shift (charge dropped): stop bit / velocity before and after, and each extra cmd's fwd / side / buttons (CInput::m_pCommands[seq % 150], docs/skeet_tickbase_shift_re.md 2), to see whether the extra cmds brake.
+- `if (charged1 >= charged0)`: discharge cmd that didn't shift: which slot 7 gate stopped it
+- `constexpr std::size_t RAGE_SHOT_SLOT = 6;`: Rage slot 6 0x4335CBFB records every shot's angles (shot_angles_record 0x433DF660 -> g_shot_angles_rec 0x434759DC {cmd#, pitch, yaw}); skeet's local anim and fake animstate then use them for every command up to the next send (shot_angles_override_q 0x43384C9E), assuming the shot command is the one sent. With the shot held mid-choke that animates the rest of the cycle facing the enemy, so on a held command the record is dropped right after it is written. Shot tracking / miss logs use other globals (docs/skeet_antiaim_re.md, "AA after a choked shot").
+- `int lastRageTarget = -1;`: The last rage tick's target (entindex) and obj+0x178 (0x40 hitchance failed, 0x800 fired).
+- `int RageTarget(const Target_t* shot) noexcept`: Entindex the rage tick aimed at. 0x4346DB1C is the anti-aim "at targets" EHandle (docs/skeet_rage_modding.md 1.5b), so it is only the fallback in native mode when the shot's pool entry is unknown.
+- `bool scopeOnFail = false;`: skeetsdk.rage_scope_on_fail, re-armed by Lua every command the weapon can scope
+- `float lastWeaponDamage = 0.f;`: ws winfo + 0x14, the weapon's base damage
+- `constexpr std::size_t PLAYER_ANIMSTATE = 0x9960, PLAYER_LAYERS = 0x29A0, PLAYER_POSES = 0x2778;`: Per-command shoot position, primordial local_build_cmd_bones 0x40485BE0 (docs/primordial_anti_fakeduck.md 3, 4). skeet's ws->eye clamps to a head bone from the local animstate, which only advances on sent packets; the server advances it every command, so while choking the two drift (prediction error = server shot origin vs ws->eye > 0.5). Advance a copy (the shadow below) by exactly this command, re-run skeet's shoot position on it, then put the real state back. Offsets: client.dll 1.38.8.1.
+- `constexpr std::uintptr_t SHOOT_POS_ADDRESS = 0x433B5BC4u;`: skeet pred_compute_shoot_pos(ecx ws, edx player, cmd), ret 4
+- `constexpr std::uintptr_t AA_PITCH_COMBO = 0x43467F60u;`: AA Pitch: 0 Off, 1 Default, 2 Down, ... (docs/skeet_antiaim_re.md)
+- `constexpr std::uintptr_t ANIMSTATE_UPDATE_WRAP = 0x433A0F80u;`: skeet's animstate_update_wrap 0x433A0F80 (docs/skeet_prediction_re.md, "Animstate Update hook"): ecx animstate, xmm1 pitch, xmm2 yaw (swapped vs Update), plain retn. Sets +0x70 itself and calls CCSGOPlayerAnimState::Update through g_pfnAnimStateUpdate 0x434693F0 (client+0x43E9E0, filled by our loader); no allow-flag. Afterwards it clears the byte at *g_pbEnableInvalidateBoneCache 0x43467B24 (C_BaseAnimating::s_bEnableInvalidateBoneCache (?)).
+- `struct Shadow_t`: Shadow animstate: skeet only advances the real one on the last command of a packet, but the server advances it every command (primordial does too: local_animation_update at the end of each command). The shadow copy is taken from the real state when a packet starts and then advanced one tick per command, so mid-choke the eye comes from a state as many commands old as the server's, not from the last sent packet.
+- `std::int32_t nextCmd = -1;`: command number the shadow is ready to advance into
+- `if (ws->choked == 0 || shadow.player != player || ws->cmdNumber != shadow.nextCmd)`: first command of a packet (skeet just advanced the real state on the last one), or the shadow lost track (rebuild was off, another player, a skipped command): start again from the real state
+- `At<float>(animstate, ANIMSTATE_LAST_UPDATE_TIME) = Engine::Curtime() - Engine::IntervalPerTick();`: exactly one tick since the last update (the wrapper sets +0x70 = framecount - 1)
+- `auto& aaPitchMode = *reinterpret_cast<std::int32_t*>(AA_PITCH_COMBO);`: pred_compute_shoot_pos poses the head with the AA pitch (ws+0xB4, or -90) unless a shot was in the last 10 commands, but the server animates the shot command with its real (aim) pitch. Mid-duck the eye is clamped to the head bone, so that pitch moves it > 0.5 u -> prediction error. With the AA Pitch combo at Off the pose stays the one Update just set from this command's view angles.
+- `reinterpret_cast<ShootPosFn>(SHOOT_POS_ADDRESS)(ws, player, cmd);`: bones 0x300 + ModifyEyePosition -> ws->eye
+- `std::memcpy(shadow.animstate, animstate, ANIMSTATE_SIZE);`: keep the advanced state for the next command, then put the real one back
+- `At<float>(player, PLAYER_LAST_BONE_SETUP_TIME) = -FLT_MAX;`: the cached bones came from the copy
+- `void LogStatus(const Ws_t* ws, std::uint8_t* object, const char* line) noexcept`: The C++ ragebot's decisions, appended to %TEMP%\madrillasense_rage.log. One entry = a timestamped status line plus JSON lines (aimbot::Debug*, all from this tick): shot            -> status, "window", "config", "target_records" (whole lag ring with validity), "target_resolver" kind changed    -> status, "window", "config", "players"   (kind = text before the first digit: "off: ", "no target: ", ...) otherwise       -> status, "window", at most every 500 ms
+- `if (std::ftell(file) > 32 * 1024 * 1024)`: ponytail: cap at 32 MB by starting over
+- `catch (...) { std::fprintf(file, "  (debug dump failed)\n"); }`: a throw here would end the game
+- `struct ExploitState_t`: Exploit / defensive state of the last rage tick, for skeetsdk.exploit_state (docs/skeet_rage_modding.md 1.4). skeet's exploit_createmove fills the ws fields before the ragebot; the ragebot adds the swapped-shot bit.
+- `exploit.charged = std::clamp(ws->exploitTick - ws->tickbase - 1, 0, 16);`: ws+0x1E0 = tickbase + charged + 1 (exploit_createmove); clamp so a wrong guess can't report nonsense.
+- `const int tickbase = ws->tickbasePre;`: Defensive: skeet shifts the tickbase back, so it drops below the highest one seen. More than 64 ticks back is a respawn / reconnect, not a shift: start over.
+- `void NativeTargetUpdate(Ws_t* ws, void* local, void* cmd) noexcept`: What skeet's rage_createmove does besides the aimbot that the rebuild must keep (docs/skeet_rage_modding.md 1.5b). Before: aa_update_target 0x4335BA8E refreshes the anti-aim "at targets" EHandle 0x4346DB1C (also read by the resolver, an ESP flag, fake duck and the visualisation), gated on rage enabled and a weapon.
+- `bool HeadshotOnly() noexcept`: mp_damage_headshot_only, through skeet's encrypted ConVar* 0x43469028
+- `std::uint32_t PrologueBits(std::uint8_t* object, const Ws_t* ws) noexcept`: rage_createmove 0x4334F66C..0x4334F6DA: obj+0x178 is zeroed every tick (weapon or not), then the start-of-tick bits are set from the hitchance in effect this tick (after overrides). Read by the visualisation scan, by feature #9's double-tap re-aim later this command (0x10 gates its hitchance check) and rage_scan_record (docs/skeet_rage_modding.md 1.5c). Bits 2 / 8 / 0x80 / 0x100 stay 0: only native code inside the tick reads them.
+- `void NativeVisualizeScan(std::uint8_t* object, Ws_t* ws, void* local, void* cmd) noexcept`: After: rage_predicted_target_scan 0x433320D4 fills obj+0x180 / 0x184 for "Visualize aimbot" (it gates itself on the hotkey and checkboxes).
+- `static int pinOff = 0;`: Grenade thrown at the feet (docs/skeet_aa_grenade_throw_re.md): AA keeps real angles only on the command the client predicts as the throw. Faster grenade toss moves that to release + 1, so when the server throws a few commands later it uses the AA pitch (89). From the last command with the pin pulled until skeet's release replay window (0.25 s) ends, set ctx+4 bit 4: aa_createmove (#28, after us in slot 4) then returns at 0x4332D201 and the command keeps the replayed real angles.
+- `const int menuDamage = At<int>(object, Obj::MIN_DAMAGE);`: Menu values are restored after the tick, so the menu and config never see the override.
+- `using FirearmFn = bool(__fastcall*)(int);`: A real click: IN_ATTACK not forced by skeet's burst fire (ws.flags 0x100000) and on a gun. The knifebot sets IN_ATTACK before us; the taser keeps skeet's kill requirement. Or the tick after a click that DT held (docs/manual_fire_re.md Q3), so the held shot still fires forced.
+- `const float floor = ws->cone - ws->spread, cur = ws->inaccuracy;`: ws->cone = GetSpread + base inaccuracy, so cone - spread is the floor the weapon settles to
+- `const int savedOverrideDamage = overrides.minDamage;`: The C++ ragebot uses the min damage override hotkey's value unless an override is set: set one for the click.
+- `auto& autoScope = *reinterpret_cast<std::uint8_t*>(Addr::AUTOMATIC_SCOPE);`: "On hitchance fail" (lua/autoscope_hitchance.lua): with Automatic scope on, skeet rates the shot as if already scoped and never fires unscoped. So it sees Automatic scope off for this tick: it judges the real unscoped shot and fires if that is within hitchance; if not, we scope below in this same command.
+- `if (scopeMode && !ownRage) autoScope = 0;`: the C++ ragebot (own_rage) keeps the byte and applies the rule itself (rage_aimbot.cpp auto scope block)
+- `if (reinterpret_cast<FirearmFn>(Addr::ITEM_IS_FIREARM)(ws->itemId)) NativeVisualizeScan(object, ws, local, cmd`: skeet's scan only for guns: with a grenade out it found the target and quick-stopped the throw
+- `if (scopeMode && !ownRage && !(cmdButtons & 1u) && (lastRageFlags & (RAGE_FLAG_HC_FAILED | 0x100u))) cmdButton`: hitchance failed this tick (0x40, rage_final_hitchance) or a point had the damage but not the hitchance (0x100, rage_scan_record) and no shot goes out: scope now
+- `if (holdChoke.exchange(false)) { heldWs = ws; heldCmd = ws->cmdNumber; }`: One-shot (Lua re-arms it every tick it wants it, so a script error can't leave it stuck) and never past max_held_choke: the server drops commands beyond sv_maxusrcmdprocessticks, which rubberbands you.
+- `manualHeldCmd = manualClick && *reinterpret_cast<const int*>(0x434759C8u) == ws->cmdNumber`: DT mode 2 held the click's shot for one tick (0x434759C8 = this cmd, nothing fired): force the next one too.
+- `const Target_t* shot = nullptr;`: The shot's target: the pool entry whose best point is the aimed point.
+- `std::atomic<int> targetMinDamage[65];`: Per-target minimum damage (skeetsdk.rage_target_damage). rage_scan_record 0x4335CD37 reads only the target's own cfg copy (t->cfg.min_damage, final int) for its damage checks, so writing that at entry overrides one player without touching the others (docs/skeet_rage_modding.md 3.1). Runs on worker threads: atomics only.
+- `bool InstallScanHook() noexcept`: Inline hook (the function is inside the CRC range: rage::Install runs before skeet_t::extra bakes the CRC).
+- `std::memcpy(trampoline, target, N);`: push ebp / mov ebp, esp / and esp, -16 / sub esp, 80A8h: position independent
+- `std::uint8_t missVerified = 0;`: Resolver fixes from Skeet-hook-source's "rework" (docs/skeet_hook_source_download_review.md 1 and 4, addresses in docs/skeet_resolver_fixes_re.md). Both inside the CRC range: installed by rage::Install, before extra(). 1. shot_miss_analyze 0x433866BD gives reason 0 ("resolver miss") on four paths: no impact data (incl. the 0.5 s timeout), no direction, nospread on (ray test skipped), or the ray really hit the record's hitboxes. Only the last is evidence against the pose. Hook A notes the real hit (the jns after clip_hitbox); hook B, at the `test edi, edi / jnz exit` before the resolver writes, lets them run only for a verified hit on a record with valid matrices ([esi+1DCh] & 4) and none of shot flags 0x1E. Otherwise it takes the function's own exit. 2. Freestanding probe (sub_4334832C): both side samples in solid made native use the local eye vector as the direction and mark it selected; redirect that jnz to the not-selected exit native uses on equal damage.
+- `std::uint8_t missVerified = 0;`: set by hook A, read and cleared by hook B (same call)
+- `std::uintptr_t missHitNextPtr = MISS_HIT_NEXT, missHitTargetPtr = MISS_HIT_TARGET;`: jump targets as memory operands for the naked stubs (eax / ecx / edx are dead at both sites, but no need)
+- `void __cdecl OnMiss(const std::uint8_t* shot, int reason, const float* start, const float* dir) noexcept`: With the gate off the same site only adds OnShotMissed in front of skeet's own test of the reason. esi = shot, edi = reason, [ebp + 0Ch] / [ebp + 10h] = bullet start / direction (null without impact data).
+- `constexpr std::uint8_t BOTH_BLOCKED[6]{ 0x0F, 0x85, 0x0F, 0x01, 0x00, 0x00 };`: jnz 0x43348FFC (local eye)
+- `constexpr std::uint8_t NOT_SELECTED[6]{ 0x0F, 0x85, 0x3A, 0x0F, 0x00, 0x00 };`: jnz 0x43349E27 (not selected)
+- `constexpr bool MISS_GATE = false;`: Fix 1 is OFF: in shot_log.jsonl (45 shots, 13 "?" misses) the resolved body yaw never moved after a resolver miss (3 misses in a row on one standing desync player, same side each time), so the gate starved skeet's miss counter and the resolver stopped cycling. Set to true to try it again.
+- `const bool miss = !MISS_GATE ? PatchJump(MISS_REASON_TEST, REASON_TEST, sizeof(REASON_TEST), reinterpret_cast<`: Both or neither: B without A would block every resolver miss.
+- `constexpr bool PROBE_FIX = false;`: Fix 2 is OFF too, so that with rage mode off the ragebot and resolver are base skeet (A/B against our changes).
+- `constexpr double SIMTIME_FIX_LIMIT = 200000.0;`: Long-uptime server freeze. C_BaseEntity's simtime receive proxy (client+0x1E3BC0) calls the interpolation catch-up (client+0x1E86F0) when cl_simulationtimefix is on: `for (t = old; t < new; t += interval)`. Past 2^18 s of server time (~72 h at 64 tick) a float can't hold t + 1/64 any more, t never moves and the game hangs on join. Our wrapper around the proxy turns the convar off while the server clock is that high and back on below it (only if we turned it off). Signature: the catch-up's own convar / gpGlobals reads.
+- `constexpr double SIMTIME_FIX_LIMIT = 200000.0;`: seconds of server time, below the 262144 s where it breaks
+- `void* simtimefixConvar = nullptr;`: ConVar cl_simulationtimefix
+- `const std::uint8_t* globals = nullptr;`: CGlobalVarsBase: +0x1C tickcount, +0x20 interval_per_tick
+- `const int value = reinterpret_cast<int(__thiscall*)(void*)>(vtable[13])(simtimefixConvar);`: GetInt
+- `reinterpret_cast<void(__thiscall*)(void*, int)>(vtable[16])(simtimefixConvar, 0);`: SetValue(int)
+- `if (hit == nullptr || hit[0x5B] != 0xA1 || !Engine::Init()) return false;`: 0x5B: mov eax, [gpGlobals]
+- `simtimefixConvar = *reinterpret_cast<void* const*>(hit + 19);`: mov ecx, offset cl_simulationtimefix
+- `*proxy = reinterpret_cast<void*>(&SimtimeProxy);`: RecvTables are in writable .data
+- `bool ReadToggle(void* luaState, bool fallback) noexcept`: Lua argument 1 as a number or boolean; `fallback` when it is neither (or absent).
+- `const auto* slot = *reinterpret_cast<const std::uint8_t* const*>(static_cast<std::uint8_t*>(luaState) + 0x10);`: LuaJIT (32-bit): a boolean's TValue holds it in the type tag, ~2u (LJ_TTRUE) = true.
+- `int __cdecl NativeForceShot(void* luaState) noexcept`: skeetsdk.rage_force_shot([accuracy 0..1, hitchance]) -> accuracy last tick, forced 1 / 0. No hitchance (or < 0) = off.
+- `int __cdecl NativeDischargeStop(void* luaState) noexcept`: skeetsdk.dt_shot_ticks(n): a DT shot shifts at most n ticks (0 = the whole charge). skeetsdk.discharge_stop(on): allow the discharge quick stop (default on).
+- `const auto push = reinterpret_cast<PushNumberFn>(LUA_PUSH_NUMBER_ADDRESS);`: second value: 0 when skeet's Update pointer (0x434693F0) isn't filled yet, so the rebuild can't run
+- `int __cdecl NativeScopeOnFail(void*) noexcept { scopeOnFail = true; return 0; }`: skeetsdk.rage_scope_on_fail(): arms the scope for this command's rage tick only
+- `int __cdecl NativeHcSeeds(void* luaState) noexcept`: skeetsdk.rage_hc_seeds([64 | 256]) -> current: the C++ ragebot's final hitchance over skeet's 64 sampled seeds or every one of the game's 256 spread seeds
+- `int __cdecl NativeHcBench(void* luaState) noexcept`: skeetsdk.rage_hc_bench([reset]) -> avg_us_64, max_us_64, checks_64, avg_us_256, max_us_256, checks_256
+- `int charged = exploit.charged, needed = 0;`: charged ticks straight from skeet's exploit object (E+0x104), live in every state; the ws guess is the fallback
+- `static void* const engineClient = []() -> void* {`: IVEngineClient::GetNetChannelInfo (slot 78) -> INetChannelInfo; flow 0 = outgoing, 1 = incoming.
+- `push(luaState, flow(9, 0));`: GetLatency
+- `push(luaState, flow(11, 1));`: GetAvgLoss
+- `push(luaState, flow(12, 0));`: GetAvgChoke
+- `push(luaState, flow(14, 1));`: GetAvgPackets
+- `push(luaState, flow(13, 1));`: GetAvgData
+- `push(luaState, reinterpret_cast<bool(__thiscall*)(void*)>(vtable[6])(info) ? 1 : 0);`: IsLoopback
+- `float frameTime = 0, frameDev = 0, startDev = 0;`: GetRemoteFramerate (slot 25): server frame time, std dev (s)
+- `bodyYaw = 0;`: no micro-move this tick (restored in AaHook)
+- `bodyYaw = 0;`: no micro-move this tick: the stopped cmds stay at 0 speed (restored in AaHook)
+- `if (manualClick) return 1;`: manual fire click: the C++ ragebot's per-player min damage too
+- `static std::uint8_t* const drawCall = PatternScan(GetModuleHandleA("server.dll"),`: server.dll CBaseAnimating::DrawServerHitboxes(float duration @xmm1, bool monoColor), thiscall, retn 4 (its one caller, CBaseAnimating::DrawDebugGeometryOverlays, does push 0 / xorps xmm1 / call). UTIL_PlayerByIndex(int @ecx) returns null unless this is a listen server (offline / local server).
+- `namespace`: Fake latency (docs/skeet_prediction_network.md 1 and 6). skeet's ping spike (SendDatagram hook 0x433204DC -> 0x433B15CE) subtracts `ms / interval` from m_nInSequenceNr: it assumes one server packet per tick, so the added latency is wrong whenever the server sends less often (updaterate, rate limit, loss). Here every received {in sequence, in reliable state} is stamped with Plat_FloatTime and SendDatagram acks the pair that was newest `fake` seconds ago, so the server measures exactly real + fake.
+- `constexpr std::uintptr_t MAX_UNLAG_MS = 0x43468230u;`: skeet Settings "sv_maxunlag2", what its lagcomp clamps with
+- `constexpr double RAMP_RATE = 0.5;`: fake latency grows at most 0.5 s per second, acks keep moving
+- `void** patchedTable = nullptr;`: the vtable whose slot 46 holds SendDatagramHook
+- `std::uint32_t receivedHead = 0;`: next write slot
+- `std::atomic<int> fakeMs{ 0 };`: requested, Lua sets it
+- `double applied = 0.0, appliedAt = 0.0;`: ramped fake latency actually sent (s)
+- `const double unlag = *reinterpret_cast<const std::int32_t*>(MAX_UNLAG_MS) * 0.001;`: the server adds lerp to its latency and clamps the sum to sv_maxunlag: past that the extra ping only hurts
+- `const InPacket_t* pick = nullptr;`: newest packet received at or before now - applied
+- `void PatchNetChannel() noexcept`: Puts SendDatagramHook into the channel's engine vtable. skeet swaps the channel's vtable for its own copy (restore_channel_hook 0x433CBDFD, every CreateMove) and calls the engine table it keeps at [-2]->+8, so patching the engine table catches both skeet's ping spike path and the engine's direct calls.
+- `table = *reinterpret_cast<void***>(static_cast<std::uint8_t*>(table[-2]) + 8);`: skeet hook record
+- `if (!InEngine(current)) return;`: unknown layout: leave it alone
+- `if (stage != 4 || !platFloatTime) return;`: FRAME_NET_UPDATE_END: this frame's packets are read
+- `const auto push = reinterpret_cast<PushNumberFn>(LUA_PUSH_NUMBER_ADDRESS);`: last rage tick's dry run from standing height: target entindex (-1 none), damage, hitchance ok 1 / 0
+
+## `skeet\rage_hooks.hpp`
+
+- `bool Install() noexcept;`: Vtable hooks on the ragebot tick (0x43472A00 slot 4) and the anim update / resolver (0x43471D70 slot 2). Both vtables are .rdata, outside the CRC-checked range, so this can be installed any time after map().
+- `struct Overrides_t`: Global overrides applied around each ragebot tick; -1 = use the menu value.
+- `int minDamage = -1;`: menu encoding: >= 100 = HP + (v - 100)
+- `int hitchance = -1;`: percent
+- `using TickFn = void(*)(std::uint8_t* obj, Ws_t* ws, void* cmd);`: Called around rage_createmove. `obj` is the ragebot object (start of the allocation).
+- `using ShotFn = void(*)(int targetIndex, const Target_t* target, const Ws_t* ws);`: Called after a tick that fired: the target index (g_rage_current_target) and the shot's target.
+- `using AnimFn = void(*)(void* obj, void* player);`: Called around the per-player anim update / resolver. `player` is the C_CSPlayer (?).
+- `std::uint8_t* Object() noexcept;`: The ragebot object, once the first tick ran (no static instance pointer exists).
+- `void SetOwnRage(bool enabled) noexcept;`: Lua: skeetsdk.rage_override(min_damage, hitchance) (-1 or nil = menu value) skeetsdk.rage_last_shot() -> target index, cmd_number, damage, hitgroup, hitchance (0..1) Run our C++ ragebot (rage_aimbot.cpp) instead of skeet's. Off by default.
+- `int __cdecl NativeTargetDamage(void* luaState) noexcept;`: Lua: skeetsdk.rage_target_damage(index, damage) -> 1 hooked / 0 not. Minimum damage for that one player, in final damage points (no HP encoding); -1 or nil clears it. Stays until cleared: clear it on shutdown.
+- `int TargetMinDamage(int index) noexcept;`: That per-player minimum damage (final damage), or -1 when none is set. The C++ ragebot reads it too.
+- `bool ChokeHoldRequested() noexcept;`: Lua's fake duck choke hold is armed for this tick (the packet must stay choked).
+- `int __cdecl NativeRageMode(void* luaState) noexcept;`: Lua: skeetsdk.rage_mode(on) -> 1 / 0 (call with no argument to read it) skeetsdk.rage_status() -> what the C++ ragebot did last tick
+- `int __cdecl NativeManualFire(void* luaState) noexcept;`: Lua: skeetsdk.rage_manual_fire(on) -> 1 / 0. Automatic fire keeps working as set; while you hold attack the ragebot (skeet's or the C++ one) also fires right away at the best target, ignoring hitchance and min damage (Automatic fire forced on for those ticks; menu values are restored after each tick).
+- `int __cdecl NativeForceShot(void* luaState) noexcept;`: Lua: skeetsdk.rage_force_shot([accuracy 0..1, hitchance]) -> accuracy last tick (base inaccuracy / current, 1 = settled), forced 1 / 0. While set, hitchance drops to `hitchance` on ticks the accuracy is >= `accuracy` (Persistence's Force Shot). Call with one non-number argument (false) to turn it off; no arguments only reads.
+- `int __cdecl NativeCmdShootPos(void* luaState) noexcept;`: Lua: skeetsdk.rage_cmd_shoot_pos(on) -> on 1 / 0, available 1 / 0. While on, the shoot position the ragebot aims from is rebuilt from the local animstate advanced by exactly this command (for fake duck: the server advances it every command, skeet only on sent packets). Set it from setup_command.
+- `int __cdecl NativeStandingProbe(void* luaState) noexcept;`: Lua: skeetsdk.rage_standing_probe(on) -> target (-1 none), damage, hitchance ok 1 / 0, status. While on, every rage tick dry-runs the C++ ragebot's scan (rage_aimbot.cpp) from origin + 64 and reports the best target from there.
+- `int __cdecl NativeHoldChoke(void* luaState) noexcept;`: Lua: skeetsdk.rage_hold_choke(on) -> 1 / 0. While on, the packet stays choked after the ragebot even on a fire tick (skeet's own on-shot send is undone). Set it per tick from setup_command.
+- `int __cdecl NativeMassiveFake(void* luaState) noexcept;`: Lua: skeetsdk.massive_fake(side[, choke[, offset]]) -> 1 / 0 applied on the last tick. side -1 / 1 (0 off): choke up to min(choke, sv_maxusrcmdprocessticks - 1) and turn choked cmds 2.. by side * offset. One-shot: call it every setup_command. Off while DT / hide shots are on, on shot ticks and during the fake duck hold.
+- `int __cdecl NativeFakewalk(void* luaState) noexcept;`: Lua: skeetsdk.fakewalk(choke) -> limit (0: blocked by DT / hide shots / fake duck), 1 / 0 applied on the last tick. One-shot per setup_command: chokes every cmd and sends only at min(choke, sv_maxusrcmdprocessticks2 - 1, 14).
+- `int __cdecl NativeResolverInfo(void* luaState) noexcept;`: Lua: skeetsdk.resolver_info(index) -> resolver misses, side, mode (newest record), lock, last miss time; nothing when skeet has no state for that player.
+- `int __cdecl NativeSkeetState(void* luaState) noexcept;`: Lua: skeetsdk.rage_skeet_state() -> skeet's target (-1 none), hitchance failed 1 / 0, fired 1 / 0 on the last rage tick (read after skeet's ragebot ran), and the weapon's base damage (for Auto min damage).
+- `int __cdecl NativeScopeOnFail(void* luaState) noexcept;`: skeetsdk.rage_scope_on_fail(): scope in this command if skeet's hitchance fails in its rage tick (one-shot)
+- `int __cdecl NativeHcSeeds(void* luaState) noexcept;`: skeetsdk.rage_hc_seeds([64 | 256])
+- `int __cdecl NativeHcBench(void* luaState) noexcept;`: skeetsdk.rage_hc_bench([reset])
+- `int __cdecl NativeExploitState(void* luaState) noexcept;`: Lua: skeetsdk.exploit_state() -> defensive, shift_window, mode, charged, swapped_shot, recent_shot, choked, cmd_number, needed (charged / needed come live from skeet's exploit object E+0x104 / E+0xFC; full charge = charged >= needed) for the last command skeet's ragebot ran on (read it in run_command or later for the current command; in setup_command it is still the previous one). defensive     ticks the tickbase sits below the highest seen (> 0 while skeet's shift holds you back) shift_window  1 while skeet's exploit has a tickbase shift requested / open for this command mode          exploit active this command: 0 none (or not charged), 1 double tap, 2 hide shots, 3 fake peek charged       ticks charged for the shift (0..16) swapped_shot  1 when this command's shot used the shifted tickbase recent_shot   1 when an exploit shot went out in the last 10 commands
+- `int __cdecl NativeNetInfo(void* luaState) noexcept;`: Lua: skeetsdk.net_info() -> latency out, latency in (s), loss in, choke out (0..1), packets in, packets out (/s), data in, data out (bytes/s), loopback 1 / 0, server frame time, its std deviation (s). Nothing when not connected.
+- `int __cdecl NativeServerHitboxes(void* luaState) noexcept;`: Lua: skeetsdk.server_hitboxes(index [, duration = 0 [, mono = 1]]) -> 1, or nothing when the player has no server entity (only a listen server has them: offline / local server). Draws the server's hitboxes through the debug overlay; duration 0 lasts one frame, so call it every frame from a main-thread callback (pre_render).
+- `int __cdecl NativeFakeLatency(void* luaState) noexcept;`: Lua: skeetsdk.fake_latency(ms) -> requested ms, applied ms (ramped and clamped to sv_maxunlag2 - latency - lerp), hooked 1 / 0. 0 turns it off. Time-based replacement for skeet's ping spike: turn skeet's off while using it.
+
+## `skeet\rage_sdk.hpp`
+
+- `#include <cstddef>`: skeet ragebot / resolver layouts and addresses (fixed-base image at 0x43310000). Source: docs/skeet_rage_modding.md, docs/skeet_ragebot_re.md, docs/skeet_prediction_re.md. Fields marked (?) are guesses from static RE.
+- `struct Ws_t`: Per-tick createmove context ("ws"), passed in edx to rage_createmove and feature slots 3..8.
+- `std::uint32_t flags;`: 0x000 1 predicted, 0x20 bones rebuilt, 0x40 can shoot (R8), 0x400 can fire, 0x800 attack uses IN_ATTACK2, 0x1000 shot this tick, 0x4000 nospread, 0x40000 scope-capable, 0x400000 eye pitch forced, 0x8000000 recent exploit shot, 0x40000000 exploit shift requested
+- `bool*         sendpacket;`: 0x008
+- `void*         weapon;`: 0x00C C_WeaponCSBase*
+- `void*         weaponData;`: 0x010 CCSWeaponInfo*
+- `std::uint8_t  cmdCopy[0x64];`: 0x014 CUserCmd copy (view pitch / yaw at 0x20 / 0x24, buttons at 0x44)
+- `float         forwardmove;`: 0x078
+- `std::int32_t  m_fFlags;`: 0x07C
+- `float         sidemove;`: 0x080
+- `float         eyeHeight;`: 0x084 eye.z - origin.z
+- `std::int32_t  tickbasePre;`: 0x088
+- `Vec3_t          baseVelocity;`: 0x08C
+- `float         duckAmount;`: 0x098
+- `Vec3_t          aimPunch;`: 0x09C * weapon_recoil_scale
+- `float         eyePitch;`: 0x0A8
+- `std::int32_t  cmdNumber;`: 0x0AC
+- `std::int32_t  weaponMode;`: 0x0B0
+- `float         aaPitch;`: 0x0B4
+- `float         speed;`: 0x0C0 3D speed
+- `float         inaccuracy;`: 0x0C4 GetInaccuracy after UpdateAccuracyPenalty
+- `std::int32_t  tickbase;`: 0x0C8
+- `std::int32_t  tickbaseCopy;`: 0x0CC set by the exploit tick
+- `float         spread;`: 0x0D0 GetSpread
+- `std::int32_t  serverTick;`: 0x0D4 server tick on arrival = server_tick_est + avg latency ticks
+- `std::int32_t  itemId;`: 0x0D8 31 taser, 64 revolver, 40 SSG 08, 28 Negev
+- `Vec3_t          eye;`: 0x0DC predicted shoot position
+- `Vec3_t          aimedPoint;`: 0x0E8 written on fire
+- `float         weaponF4;`: 0x0F4 weapon float netvar (taser > 0.05 test) (?)
+- `std::uint32_t f0F8;`: 0x0F8 bit 1 tested with scoped weapons (?)
+- `std::int32_t  chokeLimit;`: 0x0FC sv_maxusrcmdprocessticks - 1, adjusted by features
+- `float         recoilIndex;`: 0x100
+- `std::int32_t  movetype;`: 0x104 quick stop needs 2 (MOVETYPE_WALK)
+- `float         inaccuracyPre;`: 0x108 inaccuracy before prediction
+- `Vec3_t          absOrigin;`: 0x10C predicted
+- `Vec3_t          view;`: 0x118
+- `std::int32_t  weaponType;`: 0x124 WRONG: reads garbage live (1976742145 with a P2000); use item_id / item_is_firearm
+- `std::uint8_t  winfo[0x1C];`: 0x128
+- `std::int32_t  maxCmdTick;`: 0x144 server_tick + future-ticks cvar (?): upper bound for cmd.tick_count
+- `std::int32_t  latencyTicks;`: 0x14C avg latency in ticks
+- `Vec3_t          velocity;`: 0x150 predicted
+- `std::int32_t  choked;`: 0x15C choked commands
+- `float         cone;`: 0x160 GetSpread + stand / crouch base inaccuracy
+- `float         viewOffsetZ;`: 0x164
+- `Vec3_t          absOriginPre;`: 0x168 before prediction
+- `Vec3_t          aimDir;`: 0x174
+- `Vec3_t          velocityPre;`: 0x180
+- `std::int32_t  dtSend;`: 0x18C 1 when sending in DT mode 1, else 0 (added to the tick bounds)
+- `float         lerp;`: 0x198 get_lerp_time 0x43320386 = max(1/64, cl_interp amount), seconds
+- `std::int32_t  bullets;`: 0x19C
+- `std::uint32_t classFlags;`: 0x1A0 &1 accuracy boost 1, &2 no feet multipoint, &4 no arms, &8 no legs, &0x10 no feet
+- `Vec3_t          obbMins;`: 0x1B8
+- `Vec3_t          obbMaxs;`: 0x1C4
+- `std::int32_t  localTeam;`: 0x1D0
+- `std::int32_t  exploitMode;`: 0x1D4 0 none, 1 double tap, 2 hide shots, 3 (?)
+- `std::int32_t  shiftedTickbase;`: 0x1D8
+- `std::int32_t  exploitTick;`: 0x1E0
+- `float         revolverReady;`: 0x1E4 m_flPostponeFireReadyTime
+- `float         maxAngleStep;`: 0x1E8
+- `Vec3_t          pos;`: 0x00
+- `float         scale;`: 0x0C
+- `std::uint32_t srcMask;`: 0x10 (?)
+- `std::uint32_t srcFlags;`: 0x14 (?)
+- `std::int32_t  damage;`: 0x1C
+- `std::int32_t  hitbox;`: 0x20
+- `std::int32_t  hitgroup;`: 0x24
+- `std::uint32_t flags;`: 0x28 bit 0 safe point
+- `float         hitchance;`: 0x2C 0..1
+- `std::uint32_t key;`: 0x34 (~shots & 0xF) << 16 | 0x100000 body | 0x200000 hc ok | 0x400000 dmg ok
+- `struct Cfg_t`: per-target copy, rebuilt each tick
+- `std::int32_t  accuracyBoost;`: +0x00 obj+0xF4 (lag-comp record budget index)
+- `std::uint32_t hitboxes;`: +0x04 hitgroup bits (1 << group; 0x200 feet)
+- `std::uint32_t hitboxesSafe;`: +0x08 need safe point
+- `float         mpScale;`: +0x0C
+- `std::uint32_t mpMask;`: +0x10
+- `std::int32_t  minDamage;`: +0x14 final value
+- `float         hitchance;`: +0x18 0..1
+- `float         fovCos;`: +0x1C
+- `std::uint8_t  preferSafe;`: +0x20
+- `std::uint8_t  preferBody;`: +0x21
+- `std::uint8_t  delayShot;`: +0x22 obj+0x108
+- `std::uint8_t  bodyOnPeek;`: +0x23 obj+0x16C force body aim on peek
+- `std::uint8_t  overrideActive;`: +0x24
+- `std::uint32_t flags;`: 0x000 4 extrapolated, 8 body alt valid, 0x10 safe alt valid
+- `std::int32_t  index;`: 0x004 entindex
+- `std::int32_t  health;`: 0x008
+- `Point_t       best;`: 0x00C
+- `Point_t       bestBody;`: 0x044
+- `Point_t       bestSafe;`: 0x07C
+- `std::int32_t  tick;`: 0x0B4
+- `Cfg_t         cfg;`: 0x0BC
+- `std::uint32_t sortKey;`: 0x0E4
+- `std::uint32_t key2;`: 0x0E8 (?)
+- `std::uint8_t  record[0x10A0];`: 0x0F0 lag record copy
+- `std::uint8_t  _0;`: +0x00 slot identity (player_info field, not a setting)
+- `std::uint8_t  whitelist;`: +0x08
+- `std::uint8_t  disableVisuals;`: +0x09
+- `std::uint8_t  sharedEsp;`: +0x0A "Allow shared ESP updates" (docs/skeet_shared_esp_re.md)
+- `std::uint8_t  highPriority;`: +0x0B
+- `std::uint8_t  forcePitch;`: +0x0C
+- `std::uint8_t  forceBodyYaw;`: +0x0D goal_feet = eye_yaw - body_yaw_value
+- `std::uint8_t  correction;`: +0x0E resolver active
+- `std::int32_t  bodyYawValue;`: +0x10
+- `std::int32_t  pitchValue;`: +0x14
+- `std::int32_t  preferBody;`: +0x18 0 -, 1 off, 2 on, 3 force
+- `std::int32_t  safePoint;`: +0x1C 0 -, 1 off, 2 on
+- `using HbMatrices = float[19][3][4];`: Lag record (docs/skeet_rage_stage2.md 1). Matrices are per HITBOX (bones[studio_hitbox[i].bone]), not per bone.
+- `struct LagVariant_t`: 0x3A0, safe-point desync variant (feet at eye +max / eye / eye -max)
+- `float         goalFeetYaw;`: 0x00
+- `float         bodyYaw;`: 0x04 [-60, 60]
+- `HbMatrices   hbMat;`: 0x10
+- `struct LagRecord_t`: 0x10A0
+- `Vec3_t          velocity;`: 0x00C
+- `Vec3_t          origin;`: 0x030
+- `std::int32_t  simTick;`: 0x04C
+- `std::uint8_t  side;`: 0x058 resolver side (0 none, 1 / 2 jitter phases, 3)
+- `std::uint8_t  mode;`: 0x059 resolver mode within the side
+- `std::uint8_t  source;`: 0x05A what picked the mode: 0 brute force, 1 freestanding, 2 layer match, 3 round start
+- `std::uint32_t flags;`: 0x05C 4 matrices valid, 0x80 variants valid, 0x100 set on every live record (meaning unknown, not "duplicate")
+- `HbMatrices   hbMat;`: 0x230
+- `LagVariant_t variant[3];`: 0x5C0
+- `struct LagRing_t { std::int32_t head; std::uint32_t count; LagRecord_t* ptr[32]; };`: at R+0x5D4, i-th older = ptr[(head + i) & 31]
+- `namespace Obj`: ragebot object (heap, 0x3464 bytes); rage_createmove's `this` is obj + 8.
+- `constexpr std::size_t HITCHANCE = 0x2C;`: int %
+- `constexpr std::size_t ACCURACY_BOOST = 0xF4;`: int combo
+- `constexpr std::size_t DELAY_SHOT = 0x108;`: u8
+- `constexpr std::size_t BODY_ON_PEEK = 0x16C;`: u8
+- `constexpr std::size_t MIN_DAMAGE = 0x68;`: int: 0 auto, >= 100 = HP + (v - 100)
+- `constexpr std::size_t MINDMG_OVERRIDE = 0x7C;`: u8
+- `constexpr std::size_t MINDMG_OVERRIDE_VALUE = 0xB8;`: int
+- `constexpr std::size_t MULTIPOINT_SCALE = 0xCC;`: int: 24 = Auto
+- `constexpr std::size_t MULTIPOINT_MASK = 0xE0;`: u32
+- `constexpr std::size_t FLAGS = 0x178;`: u32: 0x40 hc failed, 0x800 shot fired ("obj+0x170" in the RE docs, which count from obj+8)
+- `constexpr std::size_t SHOT_COUNTER = 0x170;`: int: aim_fire id = counter % 150, then ++ ("obj+0x168" in the RE docs)
+- `constexpr std::size_t TARGET_COUNT = 0x1C0;`: int
+- `constexpr std::size_t TARGETS = 0x1C8;`: target_t* (max 80)
+- `constexpr std::uintptr_t RAGE_VTABLE = 0x43472A00u;`: slot 4 = rage_createmove 0x4334F55F
+- `constexpr std::uintptr_t ANIM_VTABLE = 0x43471D70u;`: slot 2 = anim update + resolver 0x4340C971
+- `constexpr std::uintptr_t PLIST = 0x4347BE00u;`: plist_t[65]
+- `constexpr std::uintptr_t PLAYER_STATE = 0x434797BCu;`: R*[64]
+- `constexpr std::uintptr_t CURRENT_TARGET = 0x4346DB1Cu;`: int entindex, -1 none
+- `constexpr std::uintptr_t LAST_SHOT_CMD = 0x434759C4u;`: int
+- `constexpr std::uintptr_t RAGE_ENABLED = 0x43467224u;`: u8
+- `constexpr std::uintptr_t TARGET_HITBOXES = 0x434691CCu;`: u32
+- `constexpr std::uintptr_t PREFER_SAFE = 0x43468F78u;`: u8
+- `constexpr std::uintptr_t PREFER_BODY = 0x43467D70u;`: u8
+- `constexpr std::uintptr_t DT_HITCHANCE = 0x4346A4B0u;`: int %
+- `constexpr std::uintptr_t DOUBLE_TAP = 0x434684E0u;`: u8
+- `constexpr std::uintptr_t AUTOMATIC_FIRE = 0x43468410u;`: u8
+- `constexpr std::uintptr_t AUTOMATIC_SCOPE = 0x434693D4u;`: u8 (docs/skeet_rage_modding.md, hash 9E2B2E76)
+- `constexpr std::uintptr_t RESOLVER_ENABLED = 0x4346754Cu;`: u8 anti-aim correction
+- `constexpr std::uintptr_t FORCE_SAFE_KEY = 0x434678E0u;`: hotkey item
+- `constexpr std::uintptr_t QUICK_STOP = 0x434671E0u;`: u8
+- `constexpr std::uintptr_t QUICK_STOP_KEY = 0x43469318u;`: hotkey item
+- `constexpr std::uintptr_t QUICK_STOP_OPTS = 0x43467E40u;`: u32 (docs/skeet_rage_stage2.md 2, Config)
+- `constexpr std::uintptr_t DT_QUICK_STOP_OPTS = 0x4346A674u;`: u32, OR-ed in while double tap is ready
+- `constexpr std::uintptr_t MOVE_FLAGS = 0x434759C0u;`: u32 g_move_flags: 8 stop, 0x10 already accurate
+- `constexpr std::uintptr_t NET_LATENCY = 0x43476928u;`: float, GetLatency(out) + GetLatency(in), seconds
+- `constexpr std::uintptr_t MAX_UNLAG_MS = 0x43468230u;`: int ms (200), sv_maxunlag stand-in
+- `constexpr std::uintptr_t EXTRAPOLATE_RECORD = 0x43387BCEu;`: (ecx ws, edx player, lag_record_t* out, u32* flags), retn 8
+- `constexpr std::uintptr_t ACCURATE_SPEED = 0x433F0C03u;`: __thiscall float(weapon): (GetMaxSpeed() or 250) * 0.34 - 1
+- `constexpr std::uintptr_t SIM_INIT = 0x433B0D5Cu;`: movement_sim_init, see rage_aimbot.cpp
+- `constexpr std::uintptr_t SIM_TICK = 0x433D7606u;`: movement_sim_tick
+- `constexpr std::uintptr_t SIM_FULL_STOP = 0x433CE0FEu;`: movement_sim_full_stop
+- `constexpr std::uintptr_t CL_LAGCOMPENSATION = 0x43467A78u;`: docs/skeet_rage_stage2_answers2.md
+- `constexpr std::uintptr_t CL_LAGCOMPENSATION = 0x43467A78u;`: ConVar* ^ 0x3AE06513; root via +0x1C, int value = *(+0x30) ^ cv
+- `constexpr std::uintptr_t LAST_OUTGOING_CMD = 0x43475B2Cu;`: int* -> clientstate lastoutgoingcommand
+- `constexpr std::uintptr_t NOSPREAD_OFF = 0x43468D7Cu;`: u8, 1 on normal (spread) servers
+- `constexpr std::uintptr_t ITEM_IS_FIREARM = 0x433D24BBu;`: __fastcall bool(int item id): every gun + taser
+- `constexpr std::uintptr_t FAKEDUCK_FORCE_CHECK = 0x433C8BD6u;`: bool(), no args: force fake duck masks say so
+- `constexpr std::uintptr_t AIM_FIRE_EVENT = 0x4340C8C4u;`: __fastcall(ws, target_t*, int slot): Lua aim_fire
+- `constexpr std::uintptr_t RECORD_SHOT = 0x4341D449u;`: __fastcall(ws, int slot, target_t*): shot entry for miss analysis
+- `constexpr std::uintptr_t RECORD_SET_RESOLVER_MODE = 0x433AB612u;`: __fastcall(lag_record_t*, int mode): re-pose to a mode
+- `constexpr std::size_t PLAYER_STATE_RING = 0x5D4;`: lag_ring_t inside R
+- `inline std::uint8_t* PlayerState(int index) noexcept`: Resolver state for a player, or null until skeet has seen them.
+
+## `skeet\renderer_blur.cpp`
+
+- `extern std::uint8_t* PatternScan(void* module, const char* signature);`: The cheat's own blur (all verified in skeet.bin): renderer.blur (0x433F3D5E) appends the rect to a list of 8-byte {x, y, w, h} int16 rects at +0x28 of the blur context (pointer at 0x43475A20). A listener at +0x08 of the context (vtable 0x434722B8, slot 0 0x433C8896) draws the list with the material system during the game's in-game rendering (0x433B1183: copy the screen, blur it with the scope blur materials, one quad per rect) and empties it. So it only ran in game, under everything the game draws after the world (loading screen, team select, buy menu, console), and out of game the list just grew. The cheat's frame (0x433AD576) records its overlay every frame, in game and out: in-game paint, paint_ui (0x4336F85E, called at 0x433AD637), then the menu. The recording is replayed with Direct3D at present time (0x4338ACAE, called at 0x433841B3 from the Steam overlay's present hook), on top of everything the game drew. So here the rects are taken off the list right after paint_ui, and drawn with Direct3D right before the overlay is replayed: blurred from the finished frame, under everything the cheat draws, in every game state.
+- `constexpr std::uintptr_t QUEUE_BLUR_ADDRESS = 0x433F2AE2u;`: __thiscall(context, x, y, w, h), retn 10h
+- `constexpr std::uintptr_t BLUR_CALL_ADDRESS = 0x433F3DB6u;`: renderer.blur: call queue_blur
+- `constexpr std::uintptr_t PAINT_UI_ADDRESS = 0x4336F85Eu;`: __fastcall(IRenderer*, int*), fires paint_ui
+- `constexpr std::uintptr_t PAINT_UI_CALL_ADDRESS = 0x433AD637u;`: the cheat's frame: call paint_ui
+- `constexpr std::uintptr_t REPLAY_OVERLAY_ADDRESS = 0x4338ACAEu;`: no arguments, draws the recorded overlay
+- `constexpr std::array<std::uint8_t, 13> BLUR_CALL_SITE{`: test ecx, ecx / jz +9 / push eax, ebp, ebx, edi / call queue_blur
+- `constexpr std::array<std::uint8_t, 11> PAINT_UI_CALL_SITE{`: lea edx, [esp+8] / mov ecx, edi / call paint_ui
+- `constexpr std::array<std::uint8_t, 14> REPLAY_OVERLAY_CALL_SITE{`: cmp dword ptr [0x4347C9FC], 0 / jnz +5 / call replay_overlay
+- `constexpr std::size_t MAX_QUEUED = 4096;`: More than any script needs in a frame; also keeps a stuck list small.
+- `constexpr const char* DEVICE_SIGNATURE = "A1 ? ? ? ? 50 8B 08 FF 51 0C";`: shaderapidx9: mov eax, [g_pD3DDevice] / push eax / mov ecx, [eax] / call [ecx+0Ch]
+- `constexpr const char* BLUR_SHADER_SOURCE = R"(`: 9 taps, linear sampling between texels; c0.xy is the step of one tap, across or down.
+- `struct Glass_t`: skeetsdk.glass: a rounded panel drawn from the blurred frame, tinted, brighter and refracted along its rim.
+- `constexpr const char* GLASS_SHADER_SOURCE = R"(`: ps_2_0, so no VPOS: TEXCOORD0 is the screen uv, the pixel position is uv * screen size. c0 rect (x, y, w, h px), c1 (radius, rim light, refraction px, edge band px), c2 (w, h, 1/w, 1/h), c3 tint (rgb, amount)
+- `std::mutex rectsMutex;`: paint_ui runs on the game's thread, the replay on the render thread. Like the overlay, the replay draws the latest frame's rects.
+- `std::vector<Glass_t> pendingGlass;`: game thread: this frame's skeetsdk.glass calls
+- `std::vector<Rect_t> drawnRects;`: Render thread only.
+- `std::atomic<int> glassState{ 0 };`: 1 compiled, -1 failed (skeetsdk.glass then returns 0 and Lua draws flat)
+- `void __fastcall QueueBlur(void* context, void*, int x, int y, int w, int h) noexcept`: __fastcall with the rect on the stack: ecx = context, retn 10h, like the game's __thiscall.
+- `void __fastcall PaintUi(void* renderer, void* frame) noexcept`: Takes this frame's rects (in-game paint ran just before) off the list, so the game never draws them.
+- `LuaGuard::KeepStateAlive();`: Not blur: the one per-frame hook on the game's thread, so the built-in Lua features get a state here the script list follows the folder, and configs are kept as files.
+- `IDirect3DPixelShader9* Compile(IDirect3DDevice9* device, const char* source) noexcept`: ps_2_0 first; the glass shader can run past its 64 arithmetic slots, so ps_2_b / ps_2_a after it.
+- `IDirect3DPixelShader9* BlurShader(IDirect3DDevice9* device) noexcept`: Both shaders, made again when the device changes. The blur one is required; glass may fail on its own.
+- `const Vertex_t quad[4]{`: Pixel centers are at .0 in Direct3D 9, texel centers at .5.
+- `void BlurPass(IDirect3DDevice9* device, IDirect3DPixelShader9* shader, IDirect3DTexture9* source,`: One blur pass from source into target, across (horizontal) or down.
+- `void DrawBlur(IDirect3DDevice9* device, const std::vector<Rect_t>& rects, const std::vector<Glass_t>& glass) n`: The textures are made for each frame that blurs: render targets have to be released before the game resets the device (alt-tab, resolution change), and this way none are held.
+- `std::atomic<int> snowCount{ 0 };`: skeetsdk.snow: flakes drawn after the overlay replay, so on top of everything, skeet's menu included. Render thread only, apart from the count.
+- `std::atomic<int> snowFrames{ 0 }, snowVertices{ 0 };`: diagnostics for skeetsdk.snow
+- `std::atomic<long> snowResult{ 0 };`: last DrawPrimitiveUP HRESULT (-1 / -2: no back buffer / state block)
+- `std::atomic<int> menuX{ 0 }, menuY{ 0 }, menuW{ 0 };`: skeet's menu rect for the decorations along its top (w 0: menu closed / none wanted)
+- `float Hash(int i) noexcept`: a fixed pseudo-random value per index, so the ledge keeps its shape from frame to frame
+- `void MenuDecorations(std::vector<ColorVertex_t>& v, float x, float y, float w, float t)`: Snow piled on the menu's top edge, icicles under it and a sagging string of blinking lights.
+- `constexpr D3DCOLOR BULBS[]{ D3DCOLOR_ARGB(255, 235, 40, 50), D3DCOLOR_ARGB(255, 60, 210, 90),`: lights first, so the ledge covers where the wire is hung
+- `const float on = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(t * 2.6f + (n % 4) * 1.57f));`: each colour fades in and out on its own beat
+- `Quad(v, px - 1.5f, by - 5.f, px + 1.5f, by - 2.5f, D3DCOLOR_ARGB(255, 60, 60, 60));`: socket
+- `Disc(v, px, by + 1.f, 11.f, D3DCOLOR_ARGB(static_cast<int>(90 * on), r, g, b), D3DCOLOR_ARGB(0, r, g, b));`: glow
+- `for (int i = 0; i * 11.f < w; ++i)`: icicles hanging from the ledge
+- `Quad(v, x - 5.f, y - 5.f, x + w + 5.f, y + 2.f, snow);`: the ledge: a band over the top edge with drifts piled on it, a bit wider than the menu
+- `Disc(v, x - 4.f, y - 1.f, 5.f, snow, snow);`: rounded ends
+- `IDirect3DSurface9* backBuffer = nullptr;`: the swap chain's back buffer, not whatever target the overlay replay left bound
+- `const D3DCOLOR edge = D3DCOLOR_ARGB(0, 255, 255, 255);`: soft edge
+- `static bool scanned = false;`: shaderapidx9.dll loads after the injection, so the device is looked up here, on the first frame that has it
+- `static bool scanned = false;`: one scan once shaderapidx9.dll is there, hit or miss
+- `IDirect3DDevice9* device = deviceSlot ? *deviceSlot : nullptr;`: the shaderapidx9 scan misses on some builds: skeet's own renderer device then
+- `struct FontKey_t`: GDI font per face / height / weight, kept for the process (a HUD uses a handful).
+- `reinterpret_cast<PushNumberFn>(LUA_PUSH_NUMBER_ADDRESS)(luaState, ok ? 0 : !IsInstalled() ? 1 : glassState.loa`: why not: 0 drawn, 1 renderer hooks not installed, 2 glass shader failed (see %TEMP%\madrillasense_glass.log)
+- `int __cdecl NativeSnow(void* luaState) noexcept`: skeetsdk.snow(amount) -> 1 drawn over everything (0 when the renderer hooks are not installed). 0 stops it.
+- `push(luaState, snowFrames.load());`: frames drawn so far
+- `push(luaState, snowVertices.load());`: vertices in the last one
+- `int __cdecl NativeCursor(void* luaState) noexcept`: skeetsdk.cursor() -> x, y: the OS cursor in the game window's client area. ui.mouse_position only moves while skeet's menu is open; this one also follows the scoreboard's free cursor.
+- `int __cdecl NativeProcAddress(void* luaState) noexcept`: skeetsdk.proc_address(module, name) -> address, for ffi.cast (the Lua sandbox has no ffi.load / ffi.C). Only modules already loaded in the game (kernel32, user32, ...); nothing is loaded.
+- `constexpr int SS = 3;`: Rendered at 3x and box-filtered down: GDI's own grayscale AA at 10-16 px looks thin and blotchy.
+- `const int pad = height / 4 + 1;`: room for overhang on both sides (italic / wide glyphs); the advance is size.cx
+- `const int pad = height / 4 + 1;`: output pixels
+- `const double c = std::pow(sum / (255.0 * SS * SS), 0.8);`: slight gamma lift so small text keeps its weight after the filter
+- `deviceSlot = FindDeviceSlot();`: may still be null: ReplayOverlay retries
+
+## `skeet\renderer_blur.hpp`
+
+- `bool Install() noexcept;`: renderer.blur: The cheat drew renderer.blur's rects only during the game's in-game rendering, so out of game they piled up until the list held 0x2000 rects and the first frame that drew them crashed with "too many indices for index buffer". In game they were drawn under everything the game draws later (loading screen, team select, buy menu, console), and never in the main menu. Install() makes three changes: - renderer.blur drops the rect when the list already holds 4096. - Right after paint_ui, the frame's rects are taken off the cheat's list, so the game never draws them. - Right before the cheat replays its overlay at present time, they are drawn with Direct3D: the finished frame is shrunk to a quarter, blurred (a 9-tap Gaussian pixel shader, twice across and down) and drawn into each rect. So blur works in every game state, over everything the game drew and under everything the cheat draws (paint and paint_ui drawings, the menu). It patches code inside the CRC-checked range, so call it BEFORE skeet_t::extra(), like ui_tabs::Install.
+- `int __cdecl NativeGlass(void* luaState) noexcept;`: skeetsdk.glass(x, y, w, h[, radius = 8[, r, g, b = 20, 24, 32[, tint = 140[, rim = 0.12[, refraction = 10[, band = 12]]]]]]) -> 1 queued / 0 (0 also when the glass shader failed to compile: errors in %TEMP%\madrillasense_glass.log). A rounded glass panel for this frame: the blurred frame, brightened, mixed toward the tint colour by tint / 255, bent along a `band`-pixel rim by up to `refraction` pixels (with a little colour fringing), and lit along the rim from the top by `rim`. Drawn under everything the cheat draws, like renderer.blur; call it from paint.
+- `int __cdecl NativeGlyph(void* luaState) noexcept;`: skeetsdk.glyph(face, height, weight, code_point) -> rgba, w, h, advance, left_pad: one character rasterized white with GDI (any installed or process-private font: "Segoe UI", "Font Awesome 6 Free Solid"), coverage in alpha, for renderer.load_rgba. Draw it at x - left_pad and move x by advance.
+- `int __cdecl NativeSnow(void* luaState) noexcept;`: skeetsdk.snow(amount[, menu_x, menu_y, menu_w]) -> installed (1 / 0), frames drawn, last vertex count, last DrawPrimitiveUP HRESULT. `amount` falling snowflakes drawn at present time, after the cheat's overlay, so over skeet's menu too. 0 stops it. With a menu rect (w > 0), a snow ledge, icicles and blinking lights along the menu's top edge. 0 returned when the renderer hooks are not installed.
+- `int __cdecl NativeCursor(void* luaState) noexcept;`: skeetsdk.cursor() -> x, y (game window client area)
+- `int __cdecl NativeProcAddress(void* luaState) noexcept;`: skeetsdk.proc_address(module, name) -> address
+
+## `skeet\saver.cpp`
+
+- `skeetsdk::UiTabs::ReserveTabSlots(Menu);`: The menu is built and nobody is clicking yet: the only safe moment to make room for script-made tabs (see ui_tabs.hpp).
+- `for (DWORD off = sizeof(ConfigHead); off + sizeof(ConfigDataUnit) <= size;)`: units follow the header; stop at the first one (header or data) that doesn't fit in what was read
+
+## `skeet\security_patches.cpp`
+
+- `std::uint8_t* PatternScan(void* module, const char* signature);`: skeet.cpp: unique match in executable sections
+- `void Log(const char* name, const char* state)`: Console + %TEMP%\madrillasense_protect.log (appended, one line per patch per injection).
+- `template <class F>`: Tries the unpatched signature, then the patched one; patch(hit) does the write.
+- `bool StudioHdr2Bounds(std::uint8_t* match)`: datacache.dll: model load writes [data + hdr->studiohdr2index + 0x30] with an unchecked index. Stub: reject idx == 0 or idx > size - 0x34 (unsigned), else continue to the original write.
+- `std::uint8_t* hook = match + 6;`: test ecx,ecx; jnz write; push esi
+- `0x85, 0xC9,`: test ecx, ecx
+- `0x74, 0x15,`: jz reject
+- `0x8B, 0x43, 0x04,`: mov eax, [ebx+4]   (buffer size)
+- `0x2D, 0x34, 0x00, 0x00, 0x00,`: sub eax, 0x34
+- `0x72, 0x0B,`: jb reject
+- `0x3B, 0xC8,`: cmp ecx, eax
+- `0x77, 0x07,`: ja reject
+- `0xB8, 0, 0, 0, 0,`: mov eax, writePath
+- `0xFF, 0xE0,`: jmp eax
+- `0x56,`: reject: push esi
+- `0xB8, 0, 0, 0, 0,`: mov eax, rejectPath
+- `0xFF, 0xE0,`: jmp eax
+- `using DispatchFn = bool(__fastcall*)(void*, void*, int, int, int, const void*);`: client.dll VClient018 slot 38 = CHLClient::DispatchUserMessage(type, flags, size, data), verified: tail-jumps to CUserMessages::DispatchUserMessage ("Unknown msg type %i", ret 0x10). Malformed CS_UM_SendPlayerItemFound (63) from a server crashes the client ("item crash"); it is only the "X found an item" chat line, so drop it.
+- `if (++blockedItemFound <= 20)`: ponytail: capped so a spamming server can't grow the log
+- `void StripServerExecute()`: A server can only run client commands flagged FCVAR_SERVER_CAN_EXECUTE (engine ShouldPreventServerCommand, IsFlagSet = vslot 2). Strip it from anything RCE chains use to write files / load code / bounce you elsewhere. vstdlib VEngineCvar007 slot 14 = FindCommandBase(name) (slots 16-19 FindVar/FindCommand wrap it). ConCommandBase flags at +0x14; a ConVar's live flags are on its parent (+0x1C), as its IsFlagSet reads them.
+- `}`: namespace
+- `void ApplyLate() noexcept`: Not in Apply: skeet's own init thread (started by entry(), after Apply) reads VClient018's vtable, and finding this hook in slot 38 there left it running with nothing drawn (no menu, no ESP). Its first overlay replay means init is done, and that is still before any server connection can send a user message.
+- `Patch("plugin_load disabled", engine,`: CPlugin::Load -> return false: no plugin_load (clients never need it).
+- `Patch("server redirect blocked", engine,`: ProcessConnectionlessPacket: `je no_redirect` after parsing "ConnectRedirectAddress:" -> always jump, so a redirect shows as a plain rejection. Target taken from the je itself (patch.txt's fixed 0xD8 is another build's offset and lands mid-instruction here).
+- `++rel;`: jmp rel32 is one byte shorter than je rel32
+- `const char* const name = "server command maxclients check";`: ShouldPreventServerCommand singleplayer bypass. On old builds (2018) a server faking maxclients==1 made the client treat itself as singleplayer and skip the FCVAR_SERVER_CAN_EXECUTE check -> run any command. patch.txt's sig (sete al; test al; jne; test edx) matches ONLY that vulnerable layout. This build (2023) already gates the bypass behind a local-server-active check (cmp ecx,2 / jge between the sp test and the flag test), verified in engine.dll at 0x101DCB93, so the old sig misses. That previously logged "not found", which looked like a failure but means "already safe". Handle both builds.
+- `const std::uint8_t b[] = { 0xB0, 0x00, 0x90 };`: mov al,0; nop -> never treat server as singleplayer
+- `HMODULE celt = nullptr;`: vaudio_celt.dll: codec Init(quality) checks `quality >= 4` signed, so a negative server-sent quality indexes before the mode table. jge -> jae. The engine loads it lazily on first voice init; loading it now (and leaking the ref) makes that LoadLibrary return this already-patched copy.
+
+## `skeet\security_patches.hpp`
+
+- `namespace skeetsdk::SecurityPatches`: Client-side fixes for server-driven RCE chains (malicious .mdl, plugin_load, forced redirects, CELT voice). Verified against the installed build: docs/rce_patches_re.md. Run once at injection; logs each patch.
+- `void ApplyLate() noexcept;`: after skeet's init: call from the first overlay frame
+
+## `skeet\shared_esp.hpp`
+
+- `namespace skeetsdk::SharedEsp`: Skeet's "shared ESP" packet, in the form its receiver (shared_esp_recv 0x433D5BCF) accepts. Layout, cipher and the reasons for every choice are in docs/skeet_shared_esp_re.md (sections 2 to 4). Pure functions, no engine.
+- `constexpr int MAX_COORDINATE = 16383;`: the receiver wants |v| < 16384 and rounds nothing: integers only
+- `inline void EncryptPair(std::uint16_t& a, std::uint16_t& b, std::uint16_t prevA, std::uint16_t prevB) noexcept`: One CBC step of the sender: (a, b) = words i+1, i+2; prev = the previous ciphertext pair.
+- `inline void DecryptPair(std::uint16_t& d, std::uint16_t& a, std::uint16_t prevD, std::uint16_t prevA) noexcept`: The receiver's loop for one pair.
+- `inline bool Code(float value, std::uint32_t& code) noexcept`: 22-bit coordinate code, integers only (bit 1 = 0). false when out of range or not finite.
+- `std::uint32_t xuidLow;`: player_info +0x08 of the local player
+- `std::uint32_t userid;`: player_info +0x90
+- `std::uint32_t index;`: local entity index
+- `inline bool Build(std::array<std::uint32_t, 5>& wire, const Identity_t& id, int target, float x, float y, floa`: The wire block: xuid = d[0] | d[1] << 32, section_number = d[2], sequence_bytes = d[3], uncompressed_sample_offset = d[4]. target is an entity index 1..64 (not minus one), tick is (int)(GetLastTimeStamp() / interval_per_tick + 0.5), angle9 0..359 or no_angle. false when an argument is out of range, or when no salt gave a block the receiver reads back as ours.
+- `for (std::uint32_t filler = 0; filler < 32; ++filler)`: Y's fraction bits (17..21) are ignored by the receiver: they are the salt that makes a block exist.
+- `std::uint16_t prevA = 0, prevB = 0;`: Words 1..8 are final after this; word 9 (and the receiver's word 10, our index) come next.
+- `bool found = false;`: The receiver decrypts words 9 and 10 with word 10 = our low index half; pick the ciphertext word 9 for which it gets that same value back as plaintext, so that its sender index is ours.
+- `struct Decoded_t`: What the receiver does with a wire block, for self-checks: the decoded fields, or false when it would not read our magic. `sender_index` is the CSVCMsg_VoiceData client + 1.
+
+## `skeet\skeet.cpp`
+
+- `if (s == 0 || s > sizeOfImage || sizeOfImage > 256 * 1024 * 1024`: client.dll maps to ~85 MB (SizeOfImage 0x5509000), so the sanity cap is 256 MB.
+- `struct CallSlot_t { size_t offset; std::uint8_t oldSlot; std::uint8_t newSlot; };`: The working reference uses the next virtual slot for both overlay-object calls. Validate both complete instructions before changing either displacement.
+- `if (dumpCtx->current_rip == 0x43493908) {`: if (!skeet_t::is_stack_range(dump_ctx->rbx) || skeet_t::is_image_range(dump_ctx->rbx)) ctx->Ebx = dump_ctx->rbx; if (!skeet_t::is_stack_range(dump_ctx->rdi) || skeet_t::is_image_range(dump_ctx->rdi)) ctx->Edi = dump_ctx->rdi; if (!skeet_t::is_stack_range(dump_ctx->rsi) || skeet_t::is_image_range(dump_ctx->rsi)) ctx->Esi = dump_ctx->rsi; if (!skeet_t::is_stack_range(dump_ctx->rbp) || skeet_t::is_image_range(dump_ctx->rbp)) ctx->Ebp = dump_ctx->rbp; if (!skeet_t::is_stack_range(dump_ctx->rcx) || skeet_t::is_image_range(dump_ctx->rcx)) ctx->Ecx = dump_ctx->rcx; if (!skeet_t::is_stack_range(dump_ctx->rdx) || skeet_t::is_image_range(dump_ctx->rdx)) ctx->Edx = dump_ctx->rdx;
+- `std::memcpy((void*)ctx->Esi, menuBin, sizeof(menuBin));`: MessageBoxA(0, std::format("0x{:X}", ctx->Esi).c_str(), "ESI", 0);
+- `__debugbreak();`: bytecode named a register this table lacks
+- `__debugbreak();`: unknown operand type
+- `static size_t c = 0;`: Cursor into contexts: they replay mostly in order, so the next one is tried first.
+- `return 0;`: A failed setup can resume this normal thread entry and exit without touching the VM.
+- `page = (void*)base;`: page = VirtualAlloc(reinterpret_cast<void*>(_base), _size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE); if (!page) return false;
+- `MEMORY_BASIC_INFORMATION mbi{};`: The injector must pre-allocate the fixed base; catch(...) can't trap the AV without /EHa.
+- `if (*(uint32_t*)(0x4346D4CC) == 0)`: if(MH_Initialize() != MH_STATUS::MH_OK) return false;
+- `if (*(uint32_t*)(0x4346D4CC) == 0)`: hash. A detached loop used to write this with a counter that never advanced, so only the first value was ever used; the other candidates were 0xBBFFA7E0 and 0xA42BE2F8.
+- `*(uint32_t*)(0x4346837C) = (uint32_t)((uint32_t)GetModuleHandleA("engine.dll") + 0x2BDC20);`: dont devirt, maybe checks
+- `*(uint32_t*)0x4346D628 = ((uint32_t)GetModuleHandleA("panorama.dll") + 0x3DFE0);`: *(uint32_t*)0x43468BE8 = ((uint32_t)GetModuleHandleA("client.dll") + 0x3374AD0); *(uint32_t*)0x43468ED4 = ((uint32_t)GetModuleHandleA("client.dll") + 0x2491B42);
+- `*(uint32_t*)0x4346A7CC = ((uint32_t)GetModuleHandleA("engine.dll") + 0x20CE50);`: *(uint32_t*)0x43467A48 = ((uint32_t)GetModuleHandleA("client.dll") + 0x2FB9A4F);
+- `*(uint32_t*)0x4346A724 = ((uint32_t)GetModuleHandleA("engine.dll") + 0x1791916);`: *(uint32_t*)0x4346A480 = ((uint32_t)GetModuleHandleA("client.dll") + 0x48E2CA4);
+- `*(uint32_t*)0x43468FA4 = ((uint32_t)GetModuleHandleA("client.dll") + 0x5334C84);`: *(uint32_t*)0x43467C58 = ((uint32_t)GetModuleHandleA("client.dll") + 0x5334DA4);
+- `*(uint32_t*)0x43468320 = ((uint32_t)GetModuleHandleA("client.dll") + 0x1E69D0);`: *(uint32_t*)0x4346FF78 = ((uint32_t)GetModuleHandleA("engine.dll") + 0x2AC6E69);
+- `*(uint32_t*)0x43467EF4 = ((uint32_t)GetModuleHandleA("client.dll") + 0xE047DC);`: *(uint32_t*)0x43467A44 = ((uint32_t)GetModuleHandleA("client.dll") + 0x23B5D03);
+- `*(uint32_t*)0x43468CA4 = ((uint32_t)GetModuleHandleA("client.dll") + 0x7DE8A0);`: *(uint32_t*)0x4346FE0C = ((uint32_t)GetModuleHandleA("engine.dll") + 0x2AC6E69);
+- `*(uint32_t*)0x43469348 = ((uint32_t)GetModuleHandleA("client.dll") + 0x36CAC0);`: *(uint32_t*)0x43468D50 = ((uint32_t)GetModuleHandleA("client.dll") + 0x5334E08);
+- `*(uint32_t*)0x43468DC0 = ((uint32_t)GetModuleHandleA("client.dll") + 0x19D600);`: *(uint32_t*)0x43468418 = ((uint32_t)GetModuleHandleA("client.dll") + 0x2491B42); *(uint32_t*)0x43467B54 = ((uint32_t)GetModuleHandleA("client.dll") + 0x526388C);
+- `*(uint32_t*)0x43468D6C = ((uint32_t)GetModuleHandleA("engine.dll") + 0x8CD5F0);`: *(uint32_t*)0x43468DFC = ((uint32_t)GetModuleHandleA("client.dll") + 0x5058269);
+- `*(uint32_t*)0x4346A7E4 = ((uint32_t)GetModuleHandleA("client.dll") + 0x5344B38);`: *(uint32_t*)0x434679A4 = ((uint32_t)GetModuleHandleA("engine.dll") + 0x1B76092);
+- `auto overlayReturn = PatternScan(overlay, "3D ? ? ? ? 73 ? 68 ? ? ? ? E8 ? ? ? ? 8B 0D ? ? ? ? 83 C4 ? ? ? 6A `: Newer overlay build first, then the older one.
+- `*(uint32_t*)0x43468D94 = (uint32_t)overlayReturn;`: Publish neither address until both have passed validation.
+- `const CONTEXT originalContext = ctx;`: Preserve Windows' ESP, segments and exception-chain bookkeeping. A separate allocation previously put ESP/SEH outside the TEB's registered stack (FAST_FAIL subcode 0x15).
+- `hash ^= c;`: XOR ñ òåêóùèì áàéòîì äàííûõ
+- `hash *= fnvPrime;`: Óìíîæàåì íà êîíñòàíòó FNV_prime
+- `std::map<uint32_t, uint32_t> patches;`: VIP -> PATCH MAP
+
+## `skeet\skin_models.cpp`
+
+- `namespace skeetsdk::SkinModels`: Custom weapon models as rows of skeet's Weapon skin listbox (docs/skeet_skins_re.md, "Skin listbox"): after skins_fill_skin_list builds the list for the weapon in S+0xE0, the rows Lua gave for that def are appended with ids 0x10000 + n (real paint kits are < 10000). A click on one toggles that def's model and puts the paint id back, so the skin row stays picked and skeet never sees a fake paint kit; the active model's row is marked.
+- `constexpr std::uintptr_t FILL_ADDRESS = 0x434084F0u;`: void __fastcall(S*)
+- `constexpr std::uintptr_t REBUILD_VISIBLE_ADDRESS = 0x433F27E3u;`: __thiscall(lb)
+- `constexpr std::uintptr_t ADD_CALL_ADDRESS = 0x433C081Cu;`: __thiscall(&lb->calls, const Call*)
+- `constexpr std::uintptr_t LUA_TYPE_ADDRESS = 0x4343654Au;`: Lua C API in the mapped cheat image (same addresses inventory / ui_tabs use).
+- `const auto SKEET_ALLOC = reinterpret_cast<AllocFn>(0x43387448u);`: skeet's heap (the SDK's SkeetAllocator patterns "56 8B F1 33 C0 85" / "85 C9 74 17 8D 41 F0 ..."): items and names the listbox frees itself must come from here
+- `void* lastTab = nullptr;`: S, the SKINS tab object
+- `void* hookedLb = nullptr;`: listbox our click callback is on
+- `std::map<int, std::vector<std::wstring>> rows;`: def -> model names (row n = id base + n + 1)
+- `std::map<int, int> chosen;`: def -> 1-based model row, 0 = stock
+- `std::wstring RowName(int def, int n) noexcept`: n is 1-based
+- `void Relabel(void* lb, int def) noexcept`: Re-labels the model rows of the list for `def` in place (which one is marked).
+- `chosen[def] = chosen[def] == n ? 0 : n;`: the active row again = back to the stock model
+- `*value = lastPaint;`: the skin stays as it was
+- `ItemVec_t& items = LbItems(lb);`: append (custom rows after skeet's: its reset uses items[0] as every weapon's default paint)
+- `trampoline = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READW`: trampoline: the 9-byte prologue (no relative operands), then jmp back
+
+## `skeet\skin_models.hpp`
+
+- `bool Install() noexcept;`: Hooks skeet's skin list fill (inside the CRC range: install before skeet->extra()).
+- `int __cdecl NativeRows(void* luaState) noexcept;`: Lua (skeetsdk table): skin_model_rows(def, "name\nname...") -> model rows shown in the Weapon skin list for that item def (nil = none) skin_model(def [, n]) -> the def's picked model row (1-based, 0 = stock); n sets it
+
+## `skeet\ui_children.cpp`
+
+- `namespace skeetsdk::UiChildren`: The two fillers, as the game has them (both __thiscall(container, ChildList* out), retn 4): out->begin = out->end = out->slots; out->capacity = out->slots + 1024; for (child : container->children) if (input || child->visible) { *out->end++ = child; if (count >= 1024 || begin != slots) break; } sort(out->begin, out->end, comparator);   // __fastcall(begin, end, comparator), retn 4 The replacements do the same, with the list moved to a buffer of their own when it would not fit.
+- `constexpr std::uintptr_t INPUT_FILLER_ADDRESS = 0x433C8238u;`: Menu code (verified in the IDB).
+- `constexpr std::uintptr_t INPUT_FILLER_ADDRESS = 0x433C8238u;`: called by the container input handler 0x4333F951
+- `constexpr std::uintptr_t RENDER_FILLER_ADDRESS = 0x433FC71Au;`: called by the container render routine 0x433D0330
+- `constexpr std::uintptr_t SORT_ADDRESS = 0x433EE548u;`: stable sort, __fastcall(begin, end, comparator)
+- `constexpr std::uintptr_t INPUT_COMPARATOR_ADDRESS = 0x4341F30Eu;`: open popups (vtable slot 12 > 0) first
+- `constexpr std::uintptr_t RENDER_COMPARATOR_ADDRESS = 0x4333C986u;`: open popups last, drawn on top
+- `constexpr std::array<std::uint8_t, 8> INPUT_FILLER_PROLOGUE{ 0x53, 0x55, 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x14 };`: push ebx/ebp/esi/edi, mov edi, [esp+14h]  and  push ebx/ebp/esi, mov esi, [esp+10h], push edi
+- `constexpr std::size_t VISIBLE_FLAG_OFFSET = 0x15;`: Header::Flags.Visible
+- `constexpr std::size_t STACK_SLOTS = 0x400;`: the caller's list: 0x1000 bytes
+- `struct ChildList_t`: The caller's list: begin, end, capacity, one unused dword, then the slots.
+- `#ifdef SKEETSDK_UI_CHILDREN_TEST`: tools/ui_children_harness.cpp swaps the sort for a stub to test the fillers without the game.
+- `constexpr std::size_t BUFFERS_PER_FILLER = 4;`: Buffers for lists past 1024 controls. The input handler runs on the window thread and drawing on the render thread, so each filler has its own; a few per filler, used in turn, in case a callback a control runs while the handler walks its list ever makes another container fill one.
+- `count = STACK_SLOTS;`: what the game would have done
+- `ChildList_t* __fastcall FillForInput(void* container, void*, ChildList_t* out) noexcept`: __fastcall with the list as the only stack argument: ecx = container, retn 4, like the game's __thiscall.
+- `bool WriteJump(std::uintptr_t address, const void* destination, std::array<std::uint8_t, JUMP_SIZE>& original)`: The whole function is replaced, so a jump at its start is all it takes; nothing returns into the rest.
+
+## `skeet\ui_children.hpp`
+
+- `bool Install() noexcept;`: Containers with more than 1024 controls: A container hands its controls to its input handler (0x4333F951) and its render routine (0x433D0330) through a list on the caller's stack with room for 1024 pointers. The routines that fill it (0x433C8238 for input, every control; 0x433FC71A for drawing, the visible ones) stop at 1024, so the controls after that are never clicked or never drawn. Input counts hidden controls too, which is why a script with many ui.set_visible'd controls ends up with controls that draw but do not react. Install() replaces both fillers with ones that use the stack list up to 1024 controls, exactly as before, and a buffer of their own past that. The callers only read the list's begin and end, and the game's own sort still orders it (open popups first for input, last for drawing). It patches code inside the CRC-checked range, so call it BEFORE skeet_t::extra(), like ui_tabs::Install.
+
+## `skeet\ui_listbox.cpp`
+
+- `namespace skeetsdk::UiListbox`: A fitted listbox is one made by the game's own ui.new_listbox (0x434032B6: constructor 0x433EDA39 with width 158, height 300 and a search box) whose height is set to its rows. The listbox draws its search box in the first row and then min(items, Size.y / row - 1) rows (render 0x434179DE), and turns its scrollbar on when the items it shows outnumber those rows (0x4333FF11), so a height of (items + 1) rows shows every item and no scrollbar. The game sets the height again in two places: the scale handler (vtable slot 10, 0x4339E4DF) recomputes it from the default height, and the item setter behind ui.update (0x433C9FBF) keeps the old height for the new items. The first is covered by a copy of the listbox vtable with slot 10 wrapped, the second by the Lua wrapper calling _fit_listbox again after ui.update.
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `constexpr std::uintptr_t LUA_LOAD_BUFFER_ADDRESS = 0x43426D2Fu;`: luaL_loadbuffer(L, buffer, size, name)
+- `constexpr std::uintptr_t LUA_PCALL_ADDRESS = 0x4342D9B9u;`: lua_pcall(L, nargs, nresults, errfunc)
+- `constexpr std::uintptr_t CONTROL_RECORDS_ADDRESS = 0x43479760u;`: Menu code (verified in the IDB).
+- `constexpr std::uintptr_t CONTROL_RECORDS_ADDRESS = 0x43479760u;`: {first, last, end} of 0x1C-byte records
+- `constexpr std::size_t CONTROL_RECORD_SIZE = 0x1C;`: the control at +0; a reference is the index
+- `constexpr std::uintptr_t LISTBOX_VTABLE_ADDRESS = 0x434708F0u;`: set by the listbox constructor 0x433EDA39
+- `constexpr std::size_t LISTBOX_VTABLE_SLOTS = 17;`: Slots 13 to 16 may already be the next table's; copying them as well changes nothing either way.
+- `constexpr std::size_t VTABLE_APPLY_SCALE = 10;`: listbox: size, row height, rows, scrollbar
+- `constexpr std::size_t VTABLE_LAYOUT = 8;`: container: place its controls (0x433AD23F)
+- `constexpr std::size_t CONTROL_PARENT = 0x10;`: the container
+- `constexpr std::size_t CONTROL_SIZE = 0x28;`: the container moves the next control Size.y + 5 down
+- `constexpr std::size_t CONTROL_DEFAULT_SIZE = 0x30;`: scaled into control_size by slot 10
+- `constexpr std::size_t LISTBOX_ROW_HEIGHT = 0x60;`: 18 at 100%, scaled by slot 10
+- `constexpr std::size_t LISTBOX_SCROLLBAR = 0x68;`: byte: scrollbar on
+- `constexpr std::size_t LISTBOX_SEARCH = 0x7C;`: byte: a search box takes the first row
+- `constexpr std::size_t LISTBOX_ROWS = 0x80;`: rows that fit below the search box
+- `constexpr std::size_t LISTBOX_SCROLL = 0x84;`: pixels scrolled, read only while the scrollbar is on
+- `constexpr std::size_t LISTBOX_ITEMS = 0x90;`: {first, last, end} of 20-byte items
+- `constexpr int LISTBOX_ROW_PIXELS = 18;`: the constructor's row height
+- `#ifdef SKEETSDK_UI_LISTBOX_TEST`: tools/ui_listbox_harness.cpp points these at a fake menu to test the listbox without the game.
+- `std::array<void*, LISTBOX_VTABLE_SLOTS + 1> fittedVtableStorage{};`: --- fitting ---------------------------------------------------------------------------------
+- `std::array<void*, LISTBOX_VTABLE_SLOTS + 1> fittedVtableStorage{};`: The listbox's vtable with the scale handler wrapped, built from the real one on first use. Entry 0 is the listbox's vtable[-1], so the copy looks like the original from both sides. Only the Lua thread builds it.
+- `void FitRows(void* listbox) noexcept`: Height for the search box and every item (at least one row), at the row height the listbox has now. The rows below the search box are exactly the items, so the game's scrollbar check would turn it off; it is turned off here, and the scroll offset cleared, without calling back into the game.
+- `void __fastcall ApplyScaleFitted(void* listbox, void*) noexcept`: Slot 10 of a fitted listbox: the game's scale handler, then the height again at the new row height.
+- `void* ControlAt(unsigned reference) noexcept`: The control behind a reference from ui.new_* / ui.reference, or nullptr.
+- `STATUS Fit(void* control) noexcept`: Makes a listbox fitted (once) and fits it to the items it has now; the container moves the controls below.
+- `const TValue* Argument(void* luaState, int index) noexcept`: --- Lua ------------------------------------------------------------------------------------
+- `const TValue* Argument(void* luaState, int index) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `bool ReadReference(void* luaState, int index, unsigned& value) noexcept`: A reference: a whole number >= 0.
+- `int ReturnTrue(void* luaState) noexcept`: Pushes true straight onto the stack (lua_pushboolean is not needed elsewhere). A C function is guaranteed LUA_MINSTACK free slots.
+- `int __cdecl NativeFitListbox(void* luaState) noexcept`: skeetsdk._fit_listbox(reference): what ui.new_listbox(..., true) and ui.update call on a fitted listbox.
+- `constexpr char UI_WRAPPER_SOURCE[] = R"LUA(`: ui.new_listbox passes everything to the game's (which skips arguments that are not strings) and fits the listbox when the last argument, from the 4th on, is true. ui.update fits a fitted listbox again after the game set its items. Written in Lua so that errors, argument passing and return values are exactly the language's, with nothing to unwind in native code.
+- `void InstallUiWrapper(void* luaState) noexcept`: Runs on every load until it has worked once in this Lua state (ui may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "_fit_listbox");`: Runs on every load and the GC is off, so do not allocate the closure again every time.
+
+## `skeet\ui_listbox.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Listboxes as tall as their items: ui.new_listbox(tab, container, name, items, true) ui.new_listbox(tab, container, name, "a", "b", "c", true) A `true` after the items makes the listbox exactly as tall as its search box and its items, instead of the game's fixed 300 px: no scrollbar and no empty rows. An empty list keeps one row. ui.update(listbox, items) fits it again, and the controls below move with it. Without the `true` nothing changes. The game's ui.new_listbox reads items from the 4th argument on and skips anything that is not a string, so the trailing boolean is passed to it unchanged. The listbox then gets a copy of the listbox vtable whose scale handler (slot 10) runs the game's and fits the height again, because the game recomputes it from the default height and rounding at a scale like 125% can lose a row. Nothing in the cheat's code is patched. Adds the internal skeetsdk._fit_listbox to the Lua global `skeetsdk` and wraps ui.new_listbox / ui.update in Lua the first time a script loads after `ui` exists. Meant to be called for every script load (the Lua guard does); it is idempotent and cheap.
+
+## `skeet\ui_tabs.cpp`
+
+- `namespace skeetsdk::UiTabs`: Tabs and containers are made with the same routines the menu builder uses for the LUA tab (TabCon -> InsertTab -> ChildCon -> InsertChild -> hide). The game's own ui.new_* finds a tab and a container by comparing the string it is given with each tab's / child's name, so tabs made here work with it without any change to the Lua API itself. Every script load / unload / reload closes the whole Lua state and runs the remaining scripts in a new one (the game removes the script's controls itself). A hook on the state teardown removes the tabs made by new_tab at the same moment, and the scripts that are still loaded make theirs again, so a tab lives exactly as long as the script that made it.
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `constexpr std::uintptr_t LUA_LOAD_BUFFER_ADDRESS = 0x43426D2Fu;`: luaL_loadbuffer(L, buffer, size, name)
+- `constexpr std::uintptr_t LUA_PCALL_ADDRESS = 0x4342D9B9u;`: lua_pcall(L, nargs, nresults, errfunc)
+- `constexpr std::uintptr_t MENU_POINTER_ADDRESS = 0x43476924u;`: Menu code (verified in the IDB; see ConfigTab_*/menu builder at 0x4348D300).
+- `constexpr std::uintptr_t MENU_POINTER_ADDRESS = 0x43476924u;`: holds the CMenu*
+- `constexpr std::uintptr_t ALLOC_ADDRESS = 0x43387448u;`: __thiscall(size in ecx) -> ptr
+- `constexpr std::uintptr_t NAME_TO_WIDE_ADDRESS = 0x433FAB07u;`: decrypts an object's name into wchar_t[]
+- `constexpr std::uintptr_t TAB_SWITCH_ADDRESS = 0x433B75D3u;`: __thiscall(menu, tab index)
+- `constexpr std::uintptr_t LUA_TEARDOWN_ADDRESS = 0x4331FDC3u;`: closes the Lua state, takes no arguments
+- `constexpr std::size_t VISIBLE_FLAG_OFFSET = 0x15;`: Header::Flags.Visible of tabs, containers and controls
+- `constexpr int HIDDEN_ICON_Y = -100000;`: where a hidden tab's icon waits: far above the bar
+- `constexpr std::array<std::uint8_t, 7> LUA_TEARDOWN_PROLOGUE{ 0x83, 0xEC, 0x2C, 0x53, 0x55, 0x56, 0x57 };`: push ebx/ebp/esi/edi after sub esp, 2Ch: whole instructions, nothing position dependent.
+- `constexpr std::size_t VTABLE_APPLY_SCALE = 10;`: ITab: Size = DefSize at the menu's scale
+- `constexpr std::size_t VTABLE_RESET_LAYOUT = 14;`: ITab::ResetLayout
+- `constexpr std::size_t OBJECT_NAME = 0x38;`: shared_ptr<XorW> of tabs and children
+- `constexpr std::size_t TAB_SIZE = 0x28;`: {width, height} of the tab's cell in the bar
+- `constexpr std::size_t TAB_ICON_TEXTURE_ID = 0x80;`: TabIcon, read by the tab draw routine: the texture id (-1 draws the tab's name as text, like the built-in LUA tab), then the source rectangle {x, y, width, height} of that texture, drawn centered in the tab's cell. A zero size draws nothing.
+- `constexpr int TAB_ICON_PIXELS = 48;`: size of the built-in icons
+- `constexpr std::size_t NAME_BUFFER_SIZE = 128;`: bytes, what name_to_wide wants
+- `constexpr std::uint32_t Layout(int x, int width, int y, int height) noexcept`: A, B columns of the LUA tab: {x, width, y, height} in blocks, packed little endian.
+- `std::vector<void*> scriptTabs;`: Tabs made through new_tab that are still in the menu.
+- `struct HiddenTab_t`: What scripts hid with set_tab_visible / set_container_visible, so it all comes back with the script (the Lua state closing runs RestoreHidden).
+- `unsigned rank;`: visible tabs above it in the bar when it was hidden
+- `std::uint8_t flag;`: its visible byte before, put back when it is shown
+- `#ifdef SKEETSDK_UI_TABS_TEST`: tools/ui_tabs_harness.cpp swaps these two for stubs to test the tab bar logic without the game.
+- `const TValue* Argument(void* luaState, int index) noexcept`: --- Lua arguments ------------------------------------------------------------------------
+- `const TValue* Argument(void* luaState, int index) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `bool ReadBlocks(void* luaState, int index, int& value) noexcept`: Optional number argument in [0, tab_blocks]: absent / nil keeps `value`.
+- `if (argument == nullptr || argument->type == -1 ) return true;`: nil
+- `bool ReadTextureId(void* luaState, int index, std::optional<int>& value) noexcept`: Optional texture id (a whole number >= 0): absent / nil leaves `value` empty.
+- `if (argument == nullptr || argument->type == -1 ) return true;`: nil
+- `bool ReadTabPlace(void* luaState, int index, std::optional<unsigned>& value) noexcept`: Optional place in the tab bar: a whole number >= 1, "first" or "last". Absent / nil / "last" leaves `value` empty, which means the bottom.
+- `if (argument == nullptr || argument->type == -1 ) return true;`: nil
+- `void PushBoolean(void* luaState, bool value) noexcept`: Pushes true/false straight onto the stack (lua_pushboolean is not needed elsewhere). A C function is guaranteed LUA_MINSTACK free slots.
+- `void* knownMenu = nullptr;`: --- menu ---------------------------------------------------------------------------------
+- `void* knownMenu = nullptr;`: The menu handed over by ReserveTabSlots (the SDK's pointer, known good where it is called), else the global the game's own Lua API reads.
+- `bool HasName(void* object, const std::wstring& name) noexcept`: Names are stored encrypted and come out as UTF-16 (the game compares them with wcscmp).
+- `template <typename Predicate>`: The menu's tabs / a tab's containers are vectors of pointers.
+- `void ApplyScale(void* tab) noexcept`: The constructor leaves the unscaled default size (75 x 64). The menu runs this for every tab it lays out, which sets Size from DefSize at the current scale (80 px high at 125%).
+- `std::size_t SpareSlots(void* owner, std::size_t firstOffset) noexcept`: The menu and the tabs keep their children in {first, last, end} vectors of pointers. A vector must never reallocate while the menu walks it: a script is loaded by a click, and that click is dispatched from inside a loop over Menu->Tabs (and over the clicked tab's children) that holds a pointer into the buffer. Growing it there leaves the loop reading freed memory. So room is reserved up front, and adding refuses when there is none.
+- `bool ReservePointers(void* owner, std::size_t firstOffset, std::size_t capacity) noexcept`: Grows the vector's storage to `capacity` pointers. The old buffer is left allocated on purpose (a few bytes) so anything still pointing into it stays readable.
+- `template <typename Visit>`: --- the tab bar ----------------------------------------------------------------------------
+- `template <typename Visit>`: The bar draws every tab's icon at the tab's own position, one step below the previous one. The Menu->Tabs vector only decides tab numbers and navigation order, so putting a tab at the top or in the middle of the bar means moving icon positions, never reordering the vector: the game indexes that vector and walks it while a click is being handled, and shifting a built-in tab's slot there is not safe.
+- `int TabStep(void* tab) noexcept`: The distance between two icons in the bar is the height of a tab's cell, which follows the menu's scale; a fixed 64 only fits 100%.
+- `template <typename Visit>`: The tabs that take a slot in the bar: all but the ones a script hid.
+- `int MakeRoomInTabBar(void* menu, std::optional<unsigned> place, int step) noexcept`: Icon y for a new tab that goes `place` (1-based) from the top of the bar, or at the bottom when `place` is empty or past the last tab. Tabs from that slot down move one `step` lower.
+- `int slot = bottom;`: the y with exactly place - 1 icons above it
+- `bool TakeTabOutOfBar(void* menu, void* tab, std::uint8_t flag) noexcept`: A tab a script hides leaves the bar: the icons below it move up to close the gap, and its own icon waits far above the bar, where nothing draws it and no click can hit it. That does not depend on what the game does with the tab's visible byte. `rank` remembers its place among the visible tabs. Returns false (and changes nothing) when there is no memory to remember it with.
+- `std::optional<std::uint8_t> PutTabBackInBar(void* menu, void* tab) noexcept`: The reverse: the tab takes its old place back, the icons from there down move down again. Returns the visible byte it had before it was hidden, or nothing if it was not hidden.
+- `IconY(tab) = MakeRoomInTabBar(menu, rank + 1, TabStep(tab));`: Still hidden here, so it is not counted among the tabs it is placed between.
+- `void* LiveMenu() noexcept`: --- removing tabs --------------------------------------------------------------------------
+- `void* LiveMenu() noexcept`: The menu, unless the game already destroyed it (it clears the global when it does).
+- `void RemoveTab(void* menu, void* tab) noexcept`: Takes the tab out of Menu->Tabs. The tab and its containers are leaked on purpose: nothing may be left pointing at freed memory, and it is a few hundred bytes. Later tabs are renumbered, and the tabs below it in the bar move up to close the gap.
+- `if (current == index) TAB_SWITCH(menu, LUA_TAB_INDEX);`: Leave it while it is still in the list, so the game closes it properly.
+- `const auto hidden = FindHiddenTab(tab);`: A hidden tab holds no slot in the bar, so nothing moves up when it goes.
+- `void* TabAt(void* menu, std::size_t index) noexcept`: --- showing and hiding ---------------------------------------------------------------------
+- `if (At<std::uint32_t>(menu, MENU_CURRENT_TAB) == TabIndex(menu, tab)) TAB_SWITCH(menu, LUA_TAB_INDEX);`: Never hide the tab that is open: go to the LUA tab first, like RemoveTab does.
+- `SET_VISIBLE(tab, 0);`: the game's own way of hiding; the bar position above is what makes sure
+- `void RestoreHidden(void* menu, const std::vector<void*>& scriptTabsToRemove) noexcept`: The script is gone: whatever it hid comes back. Containers get the visible byte they had, and hidden built-in tabs return to their place (last hidden first, so the places come out as they were). The script's own tabs stay on the hidden list until RemoveTab takes them out, which is what tells RemoveTab they hold no slot in the bar.
+- `int __cdecl LuaTeardownHook() noexcept`: Runs after the game closed the Lua state and removed the script's controls.
+- `bool HasBytes(std::uintptr_t address, const std::uint8_t* expected, std::size_t size) noexcept`: --- inline hook (same scheme as the Lua guard) ----------------------------------------------
+- `original = reinterpret_cast<Fn>(trampoline);`: ready before the jump goes live
+- `std::optional<int> icon;`: texture id, else the LUA tab's icon
+- `bool defaultColumns = true;`: columns "A" and "B"
+- `std::optional<unsigned> place;`: 1-based from the top of the tab bar, else last
+- `if (SpareSlots(menu, MENU_TABS_BEGIN) < 1) return STATUS::NO_SLOT;`: see SpareSlots
+- `auto* lastSlot = At<std::uint8_t*>(menu, MENU_TABS_END) - sizeof(void*);`: The icon goes in the bar's column; its y is set once the tab knows its scaled height.
+- `ApplyScale(tab);`: Scale the tab like the menu scales the others, so its cell is as tall as theirs and the icons are spaced evenly at any scale. Then either go below the last icon or take the slot asked for and move the icons below it down.
+- `ReservePointers(tab, TAB_CHILDS_BEGIN, CONTAINER_SLOTS_RESERVED);`: Nobody walks this tab's children yet, so it can be given room for later containers.
+- `if (options.icon)`: The constructor leaves texture id -1, so the bar writes the tab's name. A script's texture replaces that and needs its source rectangle too: the whole 48 x 48 texture.
+- `SET_VISIBLE(tab, 0);`: new controls start visible; the builder hides every tab it makes
+- `scriptTabs.push_back(tab);`: removed again when the Lua state is closed
+- `TabOptions_t options;`: Optional 2nd argument: icon (texture id). Optional 3rd: false = empty tab, lay it out with new_container. Before the icon existed the 2nd argument was `columns`, so a boolean there is still read that way. Optional 4th: place in the tab bar.
+- `int __cdecl NativeColorPickerOpen(void* luaState) noexcept`: skeetsdk.color_picker_open(ref) -> true while that colour picker's popup is open. ui refs index 0x1C-byte slots in [*0x43479760, *0x43479764), element pointer at +0; a colour picker (vtable 0x43470274) keeps its popup-open byte at +0xA1 (docs/skeet_color_picker_popup_re.md).
+- `int __cdecl NativeCurrentTab(void* luaState) noexcept`: skeetsdk.current_tab() -> the selected tab's name ("VISUALS", "RAGE", a Lua tab's name...), or nil
+- `int __cdecl NativeSetTabVisible(void* luaState) noexcept`: skeetsdk.set_tab_visible(tab, visible)
+- `int __cdecl NativeSetContainerVisible(void* luaState) noexcept`: skeetsdk.set_container_visible(tab, container, visible)
+- `constexpr char UI_WRAPPER_SOURCE[] = R"LUA(`: ui.set_visible takes a number (a control) in the game. These forms are added on top, by name: ui.set_visible("TAB", visible)               a tab ui.set_visible("TAB", "CONTAINER", visible)  a container Anything else goes to the game's own function unchanged. Written in Lua so that errors, argument passing and return values are exactly the language's, with nothing to unwind in native code.
+- `void InstallUiWrapper(void* luaState) noexcept`: Runs on every load until it has worked once in this Lua state (ui may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `struct Blanked_t { void* tab; int icon[5]; };`: Icons whose cell runs past the bottom of a short menu draw below the window (nothing clips the bar). Blank them while they don't fit: texture 0 with a zero source size draws nothing, which also hides the text of name-only tabs (texture -1). Put back once the menu is tall enough.
+- `constexpr int FRAME_BOTTOM = 6;`: the window's border below the bar
+- `auto* menu = *reinterpret_cast<std::uint8_t**>(0x4347691Cu);`: main menu window
+- `blanked.erase(std::remove_if(blanked.begin(), blanked.end(), [&](const Blanked_t& b)`: Drop entries whose tab is gone or was given a new icon since (a removed tab's memory reused).
+- `constexpr std::size_t MENU_SKINS_TAB = 0xC4;`: SKINS tab (seen in game; 0xC8 is PLAYERS)
+- `constexpr std::size_t CHILD_LAYOUT = 0x70;`: {x, width, y, height} in blocks, like Layout()
+- `void* left = nullptr;`: The left column: the container with the smallest x block.
+- `if (first == nullptr || last <= first || static_cast<std::size_t>(last - first) / sizeof(void*) > 64)`: A built menu has its tabs; refuse anything that does not look like it.
+- `const auto* image = reinterpret_cast<const std::uint8_t*>(&__ImageBase);`: skeetsdk.build: this DLL's link time (PE header; every link updates it, unlike __TIME__ in an unchanged .cpp). Set on every load, before the early return below, so a table left by an older build gets the current stamp.
+- `GET_FIELD(luaState, -1, "resolver_info");`: Runs on every load and the GC is off, so do not allocate the closures again every time. Keyed on the newest native (keep it the last one below): a table left by an older build in the same Lua state lacks it, so a newer build re-registers everything (else e.g. rage_hold_choke stays missing and the fake duck Lua silently no-ops).
+- `SET_FIELD(luaState, -2, "resolver_info");`: newest: the registered check above keys on it
+- `if (FIND_TABLE(luaState, LUA_REGISTRY_INDEX, "_LOADED", 16) == nullptr)`: package.loaded.skeetsdk, so require("skeetsdk") returns it too.
+
+## `skeet\ui_tabs.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Adds two functions to the Lua global (and package.loaded) table `skeetsdk`: skeetsdk.new_tab(name [, icon [, columns [, position]]]) Creates a menu tab with two columns named "A" and "B" laid out like the built-in LUA tab, so ui.new_checkbox(name, "A", ...) works right away. icon:     texture id from renderer.load_* shown in the tab bar. Without one the bar writes the tab's name instead, like the LUA tab does, so keep such names short (a long name spills out of the bar). The bar draws the top-left 48 x 48 pixels of the texture, centered, so load it at 48 x 48. columns:  false gives an empty tab to lay out yourself with new_container. position: where the tab goes in the tab bar: a number from 1 (the top, above RAGE), "first" (= 1) or "last" (default; a number past the end means last). The tabs from that spot down, built-in ones included, move one icon lower. Only the icons move: tab numbers and the order of the "previous tab" key stay as created. A boolean as the 2nd argument is read as `columns`, as before `icon` existed. Returns true if the tab was created, false if a tab with that name already existed, or nil and a message if the arguments are bad or the menu is not ready. skeetsdk.new_container(tab, name [, x, width, y, height]) Adds a container to an existing tab. The tab is 24 x 24 blocks; x/y are the offset and width/height the size, in blocks (defaults: 0, 24, 0, 24 = the whole tab). Returns true / false (already existed) / nil, message like new_tab. skeetsdk.set_tab_visible(tab, visible) skeetsdk.set_container_visible(tab, container, visible) Hide or show a tab (its icon leaves the tab bar and the icons below it close the gap) or one container of a tab, by name. Works on built-in tabs and containers too; the LUA tab cannot be hidden. Hiding the open tab goes to the LUA tab first. Return true, or nil and a message. Everything a script hid comes back when the Lua state is closed (load, unload or reload of any script), before the script runs again, like the tabs it made. ui.set_visible("TAB", visible)  and  ui.set_visible("TAB", "CONTAINER", visible) The same two, through the game's ui.set_visible, which only takes control references (numbers). Anything else is passed to the game's function unchanged. Unknown names raise a Lua error, like the other ui.* functions. Installed in Lua (ui_wrapper_source) the first time a script loads after `ui` exists. Names are matched exactly by ui.new_*, so use the same spelling there. Call these when the script loads, not from a paint callback. A tab lives as long as the script that made it: loading, unloading or reloading any script closes the Lua state and runs the remaining scripts again, and the tabs made by new_tab are removed at that moment (Install() below) and made again by the scripts that are still loaded. Meant to be called for every script load (the Lua guard does); it is idempotent and cheap.
+- `bool ReserveTabSlots(void* menu) noexcept;`: Gives Menu->Tabs room for more tabs. MUST run once while the menu is built and idle (saver.cpp calls it from the menu-init hook), never from a click: a script is loaded by a click, the click is dispatched from inside a loop over Menu->Tabs, and reallocating that vector there makes the loop read freed memory (access violation in the menu mouse handler). Without this call new_tab fails with an error message instead of crashing. `menu` is the CMenu* (saver.cpp passes the SDK's pointer).
+- `bool AddSkinsPreview(void* menu) noexcept;`: Splits the SKINS tab's left container: it keeps the top 5/8 and a "Weapon preview" container takes the rest (filled by menu_anim + lua/skin_preview.lua). Same rule as ReserveTabSlots: call it once while the menu is built and idle (saver.cpp does, right after ReserveTabSlots).
+- `void* PreviewContainer() noexcept;`: the "Weapon preview" container, or null
+- `void HideOverflowIcons() noexcept;`: Hides the tab-bar icons that don't fit when the menu is shorter than the bar, and shows them again once it is tall enough. Call every frame from the render thread (feature_binds Overlay does).
+- `bool Install() noexcept;`: Installs the hook that removes the tabs made by new_tab when the Lua state is closed. Like config_scripts::Install it patches code inside the CRC-checked range, so call it BEFORE skeet_t::extra(). Without it tabs simply stay after their script is unloaded.
+
+## `skeet\ui_texture.cpp`
+
+- `namespace skeetsdk::UiTexture`: A texture control is a label made by the game's own ui.new_label, with its vtable swapped. A label draws its name and takes no input, so only two slots change: Render draws the texture instead of the name, and the destructor forgets the control before running the label's own. The label's default size becomes the texture's and the label's scale handler does the rest; the container stacks its controls by their height, so the controls below make room. ui.new_label (0x4341CF96) appends the label to the container, appends a record holding it to the control records, and returns the record's index as the reference; every ui.* function looks references up that way, so the wrapper in Lua can make the label and hand its reference straight to _make_texture.
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `constexpr std::uintptr_t LUA_LOAD_BUFFER_ADDRESS = 0x43426D2Fu;`: luaL_loadbuffer(L, buffer, size, name)
+- `constexpr std::uintptr_t LUA_PCALL_ADDRESS = 0x4342D9B9u;`: lua_pcall(L, nargs, nresults, errfunc)
+- `constexpr std::uintptr_t CONTROL_RECORDS_ADDRESS = 0x43479760u;`: Menu code (verified in the IDB).
+- `constexpr std::uintptr_t CONTROL_RECORDS_ADDRESS = 0x43479760u;`: {first, last, end} of 0x1C-byte records
+- `constexpr std::size_t CONTROL_RECORD_SIZE = 0x1C;`: the control at +0 (0 for ui.new_string)
+- `constexpr std::uintptr_t LABEL_VTABLE_ADDRESS = 0x43470008u;`: set by the label constructor 0x43328C61
+- `constexpr std::size_t VTABLE_DESTROY = 0;`: __thiscall(this, flags), DeleteUi runs it with 1
+- `constexpr std::size_t VTABLE_RENDER = 4;`: __thiscall(this, IRenderer*, const Vec2* origin)
+- `constexpr std::size_t VTABLE_APPLY_SCALE = 10;`: label: Size = DefSize at the menu's scale
+- `constexpr std::size_t VTABLE_LAYOUT = 8;`: container: place its controls (0x433AD23F)
+- `constexpr int TEXTURE_MODE_FILL = 1;`: the whole texture stretched over the size (0x433CCC5C)
+- `constexpr std::size_t CONTROL_PARENT = 0x10;`: the container
+- `constexpr std::size_t CONTROL_POS = 0x20;`: set by the container's layout
+- `constexpr std::size_t CONTROL_SIZE = 0x28;`: the container moves the next control Size.y + 5 down
+- `constexpr std::size_t LABEL_DEFAULT_SIZE = 0x30;`: {200, 12}, scaled into control_size
+- `constexpr std::uint32_t COLOR_ENABLED = 0xFFFFFFFFu;`: r | g << 8 | b << 16 | a << 24, as renderer.texture packs it. A label the menu disables draws its text with alpha 70; the texture does the same.
+- `using DrawTextureFn = void(__vectorcall*)(void*, int, int, int, std::uint32_t, int, int, int, int, int, float)`: IRenderer slot 23, called the way the tab bar (0x433AC6EB) and renderer.texture (0x4336547D) call it: ecx = renderer, edx = texture id, xmm0 = scale, then x, y, color, source x, source y, width, height and mode on the stack, popped by the callee.
+- `#ifdef SKEETSDK_UI_TEXTURE_TEST`: tools/ui_texture_harness.cpp points these at a fake menu to test the control without the game.
+- `struct TextureControl_t`: --- the texture controls -------------------------------------------------------------------
+- `SRWLOCK registryLock = SRWLOCK_INIT;`: The menu draws while holding its container's lock, and DeleteUi destroys a control while holding the same lock, so this one is always taken after the container's and never held while calling the game.
+- `std::array<void*, LABEL_VTABLE_SLOTS + 1> textureVtableStorage{};`: The label's vtable with Render and the destructor replaced, built from the real one on first use. Entry 0 is the label's vtable[-1] (the RTTI locator), so the copy looks like the original from both sides.
+- `bool PrepareTextureVtable() noexcept`: Under registry_lock (exclusive).
+- `void* ControlAt(unsigned reference) noexcept`: The control behind a reference from ui.new_* / ui.reference, or nullptr.
+- `void Resize(void* control, int width, int height) noexcept`: Size at 100% scale. The label's scale handler turns it into the size the container lays out, and the container moves the controls below.
+- `const auto it = FindTexture(control);`: A control the game freed without its destructor could have left its address behind.
+- `*static_cast<void* const**>(control) = TextureVtable();`: Registered first, so a frame drawn in between finds its texture.
+- `const TValue* Argument(void* luaState, int index) noexcept`: --- Lua ------------------------------------------------------------------------------------
+- `const TValue* Argument(void* luaState, int index) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `bool ReadWhole(void* luaState, int index, int minimum, int maximum, int& value) noexcept`: A whole number in [minimum, maximum].
+- `int ReturnTrue(void* luaState) noexcept`: Pushes true straight onto the stack (lua_pushboolean is not needed elsewhere). A C function is guaranteed LUA_MINSTACK free slots.
+- `int __cdecl NativeMakeTexture(void* luaState) noexcept`: skeetsdk._make_texture(reference, texture_id, width, height): turns the label `reference` (fresh from ui.new_label) into a texture control. With reference nil it only checks the other arguments, which the wrapper does before it makes the label, so a bad call leaves nothing behind.
+- `int __cdecl NativeSetTexture(void* luaState) noexcept`: skeetsdk.set_texture(reference, texture_id [, width, height])
+- `constexpr char UI_WRAPPER_SOURCE[] = R"LUA(`: ui.new_texture makes a label with the game's ui.new_label and hands it to _make_texture; ui.set sends the references it made to set_texture and everything else to the game's ui.set. Written in Lua so that errors, argument passing and return values are exactly the language's, with nothing to unwind in native code.
+- `void InstallUiWrapper(void* luaState) noexcept`: Runs on every load until it has worked once in this Lua state (ui may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `GET_FIELD(luaState, -1, "set_texture");`: Runs on every load and the GC is off, so do not allocate the closures again every time.
+
+## `skeet\ui_texture.hpp`
+
+- `void RegisterLuaApi(void* luaState) noexcept;`: Images in the menu, as controls of their own: ui.new_texture(tab, container, texture_id, width, height)  ->  reference Adds a control that draws the texture (an id from renderer.load_png / load_jpg / load_svg / load_rgba) stretched to width x height, below the previous control and lined up with the other controls' text. width and height are pixels at 100% menu scale (whole numbers, 1 to 4096); like every control it grows with the menu's DPI scale. Raises a Lua error on failure, like ui.new_label. ui.set(reference, texture_id [, width, height]) Draws another texture from now on, and resizes the control when width and height are given. Any other reference goes to the game's ui.set unchanged. skeetsdk.new_texture(tab, container, texture_id, width, height)  ->  reference, or nil and a message skeetsdk.set_texture(reference, texture_id [, width, height])     ->  true, or nil and a message The same two without raising. The control is a label made by the game's own ui.new_label with the name "\n" (which the game stores as an empty name), so its reference is an ordinary one: ui.set_visible hides it, the container scrolls and clips it, and the game deletes it with the script. Only its vtable is swapped for a copy whose Render draws the texture and whose destructor forgets it, and its default size becomes width x height, so the label's own scale handler sizes it at any menu scale. Nothing in the cheat's code is patched. Adds the functions above (and the internal skeetsdk._make_texture) to the Lua global `skeetsdk`, and wraps ui.new_texture / ui.set in Lua the first time a script loads after `ui` exists. Meant to be called for every script load (the Lua guard does); it is idempotent and cheap.
+
+## `skeet\voice_message.cpp`
+
+- `extern std::uint8_t* PatternScan(void* module, const char* signature);`: Port of https://github.com/uwukson4800/voice_message (voice_message.lua). The library does all of this from Lua with FFI; here the engine side is native and the buffer and API stay in Lua (client_wrapper_source below). Voice packets in engine.dll (all verified in the CS:GO engine.dll of Aug 2026): The client sends CNetMessagePB<10, CCLCMsg_VoiceData> (0x58 bytes, constructor 0x1019F550, scalar deleting destructor in vtable slot 0). Its protobuf sits at +8; CCLCMsg_VoiceData::set_data(const void*, size) (0x10225FD0, __thiscall, retn 8) copies the bytes into it. format at +0x18 of the protobuf, has-bits at +0x2C. The library sets format 0 (VOICEDATA_FORMAT_STEAM) and all the has-bits (63), and so does this. The client handles a relayed packet in CClientState::SVCMsg_VoiceData (0x102866A0, __thiscall(this, const CSVCMsg_VoiceData&), retn 4), which gets the protobuf: client (player slot) at +8, audible_mask at +0xC, xuid at +0x10, voice_data (std::string*, its size at +0x10) at +0x18, proximity at +0x1C, caster at +0x1D, format at +0x20, sequence_bytes at +0x24, section_number at +0x28, uncompressed_sample_offset at +0x2C. Sending goes through IVEngineClient::GetNetChannelInfo (slot 78, the client state's net channel) and CNetChan::SendNetMsg (slot 40, __thiscall(this, INetMessage&, bForceReliable, bVoice), retn 0Ch). The library passes bVoice true; this passes false, like the game's own sender (0x102288C0): the client never sets up the voice stream (CNetChan+0x78 stays NULL with -1 bits), so a message sent on it does not fit, and SendNetMsg then calls ConnectionCrashed ("Buffer overflow in send net message").
+- `constexpr std::uintptr_t LUA_PUSH_CCLOSURE_ADDRESS = 0x43432F73u;`: Lua C API in the mapped image (same addresses the Lua guard uses).
+- `constexpr char VOICE_HANDLER_SIGNATURE[] = "55 8B EC 83 E4 F8 A1 ? ? ? ? 81 EC 84 01 00 00";`: push ebp / mov ebp, esp / and esp, -8 / mov eax, [convar vtable] / sub esp, 184h (the library's signature is longer and finds the same function)
+- `constexpr char VOICE_INIT_CALL_SIGNATURE[] = "E8 ? ? ? ? 56 8D 84 24 ? ? ? ? 50 8D 4C 24 28";`: The library's: the calls to the message constructor and to set_data in the game's own sender.
+- `constexpr std::size_t ENGINE_GET_LAST_TIMESTAMP_SLOT = 14;`: [engine]+0x38
+- `constexpr std::size_t OUTGOING_XUID = 0x18;`: CCLCMsg_VoiceData fields from the start of the CNetMessagePB (skeet's sender, 0x43385714).
+- `constexpr std::uint32_t OUTGOING_SHARED_ESP_FIELDS = 0x3E;`: no `data`
+- `constexpr std::size_t OUTGOING_PROTOBUF = 8;`: CCLCMsg_VoiceData, from the start of the CNetMessagePB.
+- `constexpr std::size_t INCOMING_CLIENT = 0x08;`: CSVCMsg_VoiceData, the protobuf the handler gets.
+- `constexpr std::size_t STRING_SIZE = 0x10;`: MSVC std::string
+- `constexpr std::size_t MAX_BYTES = 4096;`: the library's buffer
+- `constexpr std::size_t MAX_QUEUED = 512;`: Every packet is kept until it is a second old (or 512 newer ones came): each reader (voice_message, voice_packet) polls with its own cursor, so none of them takes packets away from the other.
+- `using HandlerFn = bool(__fastcall*)(void*, void*, const std::uint8_t*);`: __thiscall(this, msg), retn 4
+- `std::uint8_t* CallTarget(std::uint8_t* call) noexcept`: E8 rel32 -> the function it calls (the library's to_absolute).
+- `SRWLOCK queueLock = SRWLOCK_INIT;`: The handler runs on the main thread, and so do the scripts, but keep the queue safe anyway.
+- `void Capture(const std::uint8_t* message) noexcept`: Every relayed packet, with or without audio (voice_message only hands the ones with voice data to its callbacks, like the library; voice_packet hands all of them).
+- `void WriteJump(std::uint8_t* bytes, const std::uint8_t* at, const void* destination) noexcept`: E9 rel32 written to `bytes`, to run at `at`: the offset is relative to where the jump runs, which is not where the bytes are put together when they are copied over the game's code afterwards.
+- `void PushBoolean(void* luaState, bool value) noexcept`: --- Lua ------------------------------------------------------------------------------------
+- `void PushBoolean(void* luaState, bool value) noexcept`: A C function is guaranteed LUA_MINSTACK free slots. lua_State: top at +0x14.
+- `bool ReadNumber(void* luaState, int index, double& value) noexcept`: lua_State: base at +0x10, top at +0x14. index is 1-based like the Lua API.
+- `int __cdecl NativePoll(void* luaState) noexcept`: skeetsdk._voice_poll(after) -> id, voice_data, client, audible_mask, xuid_low, xuid_high, xuid (decimal string), proximity, caster, format, sequence_bytes, section_number, uncompressed_sample_offset, has_bits of the oldest packet newer than id `after` and not a second old, or nothing. Nothing is removed: every reader keeps its own `after`.
+- `int __cdecl NativeLatest(void* luaState) noexcept`: skeetsdk._voice_latest() -> id of the newest packet so far (0 before the first): a reader that starts here only gets packets that come after it.
+- `int __cdecl NativeSend(void* luaState) noexcept`: skeetsdk._voice_send(bytes) -> true, or false and a message (the library's send_raw)
+- `Virtual<DestroyFn>(message, MESSAGE_DESTROY_SLOT)(message, 0);`: frees the copy of the data
+- `int __cdecl NativeSharedEspSend(void* luaState) noexcept`: skeetsdk.shared_esp_send(target, x, y, z [, angle]) -> true, or false and a message. Sends one skeet shared ESP update (docs/skeet_shared_esp_re.md): "target" (entity index 1..64) is at (x, y, z), integer coordinates inside +-16383 (rounded). Receivers show it as the dormant ESP of that player, if they have shared ESP on, are not restricting senders, and the target is an enemy that is dormant for them. angle (0..359) is the yaw skeet's resolver shares; leave it out for none. Call at most ~16 times a second.
+- `constexpr char CLIENT_WRAPPER_SOURCE[] = R"LUA(`: The library's Lua side: net_buffer (over a table of bytes instead of an FFI array), voice_message.send / buffer / stop and voice_message(callback). Received packets are drained from net_update_end, which runs right after the game reads the server's packets; every callback gets the same buffer, reset in between, like the library does, and a callback that errors is reported and the others still run.
+- `void InstallClientWrapper(void* luaState) noexcept`: Runs on every load until it has worked once in this Lua state (client may not exist yet on the first loads). luaL_loadbuffer goes through the Lua guard's lua_loadx hook, which calls RegisterLuaApi again, hence the flag.
+- `if (CALL_PROTECTED(luaState, 0, 0, 0) != 0) SET_TOP(luaState, -2);`: drop the error message
+- `hookState.installed = false;`: The trampoline stays: a packet being handled right now may still be running through it.
+- `GET_FIELD(luaState, -1, "_voice_send");`: Runs on every load and the GC is off, so do not allocate the closures again every time.
+
+## `skeet\voice_message.hpp`
+
+- `bool Install() noexcept;`: C++ port of https://github.com/uwukson4800/voice_message (voice_message.lua): script data sent to other players inside the audio of a voice packet. Scripts get the library's API as `skeetsdk.voice_message` (and from require("voice_message"), unless a file of that name was loaded first): local voice_message = skeetsdk.voice_message local unsubscribe = voice_message(function(buffer, msg) ... end) Called for every relayed voice packet that has voice data, players talking included, so check a magic number first. msg.client is the sender's player slot (msg.entity = msg.client + 1); also msg.xuid_low / xuid_high, audible_mask, proximity, caster, format, sequence_bytes, section_number, uncompressed_sample_offset and voice_data (the raw bytes). voice_message.send(function(buffer) ... end)          -> true, or false and a message voice_message.send("setup_command", function(buffer, ...) ... end)  -> stop function (sends every event) voice_message.stop("setup_command") voice_message.buffer()                                 -> an empty buffer buffer: write_bits(value, n), write_coord(f), write_string(s), read_bits(n), read_coord(), read_string(), crypt(key), reset(), bytes_written(), is_overflow(). At most 4096 bytes. client.set_event_callback("voice_packet", function(e) ... end)   (and unset_event_callback) Every relayed voice packet, with or without audio, with every field: e.entity, e.client (player slot), e.xuid (the 64-bit value as a decimal string), e.xuid_low / xuid_high, audible_mask, proximity, caster, format, sequence_bytes, section_number, uncompressed_sample_offset, has_bits and voice_data (raw bytes). Other event names go to the game's functions unchanged. Install() hooks the client's handler of relayed voice packets (CClientState::SVCMsg_VoiceData in engine.dll), which queues every packet for a second; voice_message and voice_packet each read the queue with their own cursor from net_update_end (the library calls the callbacks inside the hook). engine.dll is outside the range the cheat CRC-checks, so it can run after skeet_t::extra().
+- `void RegisterLuaApi(void* luaState) noexcept;`: Adds skeetsdk.voice_message (and the internal skeetsdk._voice_poll / _voice_send) to the Lua global `skeetsdk` the first time a script loads after `client` exists. Meant to be called for every script load (the Lua guard does); idempotent and cheap.
+
+## `steam/steam.cpp`
+
+- `static bool IsSteamInstall(DWORD pid)`: Only the Steam CS:GO install: skeet's addresses are for that client.dll. Other csgo.exe builds (the 2018 installs other projects run) crashed with skeet.dll injected into them.
+- `HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);`: Fails with ERROR_PARTIAL_COPY while the process is still starting; that just means "not yet".
+- `static std::wstring ExtractDll()`: Puts skeet.dll in %TEMP% and returns its path, or "" on failure. Prefers a skeet.dll next to this exe (the Release folder: the newest build, read again on every game launch, so the loader can stay open across rebuilds); else the one embedded at build time (steam.rc).
+- `HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(10) );`: RT_RCDATA
+- `return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ? path : std::wstring{};`: Still loaded in a game from an earlier run: that copy is the same build, use it.
+- `static std::string Inject(HANDLE proc, DWORD pid, const std::wstring& dll)`: Injects into one csgo.exe run; returns what happened.
+- `if (!VirtualAllocEx(proc, (void*)0x43310000, 0x2fc000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))`: Grab the fixed base before the game's own DLLs can land there.
+- `while (!HasModule(pid, L"engine.dll"))`: LoadLibrary needs the target's loader up; engine.dll means it is. skeet waits for the rest itself.
+- `int main()`: Stays open: injects every csgo.exe launch, with the newest skeet.dll each time. Close the window to stop.

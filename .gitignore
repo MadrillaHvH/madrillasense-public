@@ -1,9 +1,37 @@
-*.exe
-*.obj
-*.pdb
-*.dll
-*.bin
+# Visual Studio
 .vs/
-x64/
+*.user
+*.ipch
+*.aps
+
+# Build output
 Release/
 Debug/
+x64/
+*.obj
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.idb
+*.pch
+*.tlog
+*.res
+*.log
+
+# Disassembler databases (rebuildable from skeet.bin)
+*.bndb
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+# ...except the shared skeet database (save it in IDA with Ctrl+W before committing)
+!skeet/Binary/skeet.bin.i64
+
+# Large local material: memory dumps, bake-check outputs, other people's projects
+docs/csgo 2017 skeet/
+tools/cs2_bake_check/*.bin
+__pycache__/
+stuff to add maybe/

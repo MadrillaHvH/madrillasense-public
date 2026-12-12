@@ -6,7 +6,7 @@ covers and projects it onto a plane over the hand: fingers to wrist is the image
 direction (all from the right hand's bones). glove_tint.cpp samples the image through this map, so the
 picture lies straight and readable over the back of the hand (and mirrored over the palm).
 
-    python glove_projection_maps.py      (finds CS:GO through Steam; CSGO_DIR=<CS:GO folder> overrides)
+    python glove_projection_maps.py      (CSGO_DIR=<CS:GO folder> if not the default Steam path)
 
 Output: <CS:GO>/csgo/materials/madrillasense/glove_whole/<glove folder>.proj
     "GPR2", uint16 width, uint16 height, then width*height (uint16 s, uint16 t) pairs, row-major from the

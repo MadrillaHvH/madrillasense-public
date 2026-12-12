@@ -106,7 +106,7 @@ local function hittable(lp, eye, ahead)
 end
 
 local function duck_for(eye) return (stand_eye - eye) / (stand_eye - duck_eye) end
--- Ticks to go from duck amount `from` up to `to` / down to fully crouched (released
+-- Ticks to go from duck amount `from` up to `to` / down to fully crouched (skeet_antiaim_re.md: released
 -- d -= max(1.5, s) * dt, held d += 0.8 * s * dt).
 local function rise_ticks(from, to, s) return math.ceil(math.max(from - to, 0) / (math.max(1.5, s) * globals.tickinterval())) end
 local function fall_ticks(from, s) return math.ceil(math.max(1 - from, 0) / (0.8 * math.max(s, 0.1) * globals.tickinterval())) end

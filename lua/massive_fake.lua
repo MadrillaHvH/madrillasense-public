@@ -1,6 +1,6 @@
--- Massive fake: chokes to the limit and turns choked commands 2.. by +-offset, the sent
+-- Massive fake (docs/massive_fake_research.md): chokes to the limit and turns choked commands 2.. by +-offset, the sent
 -- command keeps your anti-aim yaw. On the server it is a held ~58 deg desync with the networked LBY baited ~offset away
--- (offset >= 120 keeps it there; at 90 the LBY timer snaps back to the real eye half the time);
+-- (offset >= 120 keeps it there; at 90 the LBY timer snaps back to the real eye half the time, docs/extrapolation_review.md);
 -- other clients that animate once per update draw it ~80-90 deg, and so do the fake chams (keep Body yaw on in the menu,
 -- any mode: skeet only updates and draws them then; the C++ side pauses Body yaw itself while massive fake runs).
 -- Off while DT / hide shots are on, on shot ticks and during the fake duck hold.

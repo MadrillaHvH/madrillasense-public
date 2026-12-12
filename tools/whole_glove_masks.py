@@ -7,43 +7,16 @@ put every pixel in region 1, so an overlay on region 1 covers the whole glove:
   glove_detail/  each part keeps its surface: wraps, straps, stitching and leather/fabric still show.
 The masks are DXT5: a block's first 8 bytes are its alpha, the last 8 its colour.
 
-    python whole_glove_masks.py          (finds CS:GO through Steam; CSGO_DIR=<CS:GO folder> overrides)
+    python whole_glove_masks.py          (CSGO_DIR=<CS:GO folder> if not the default Steam path)
 
 Output: <CS:GO>/csgo/materials/madrillasense/glove_whole|glove_detail/<glove folder>/<mask>.vtf
 """
 import os
 import re
 import struct
-import winreg
-
-
-def find_csgo(steam=None):
-    """The CS:GO folder: CSGO_DIR, else the Steam library that has it (registry + libraryfolders.vdf)."""
-    if override := os.environ.get("CSGO_DIR"):
-        if not os.path.isdir(override):
-            raise SystemExit(f"CSGO_DIR is not a folder: {override}")
-        return override
-    if steam is None:
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-                steam = os.path.normpath(winreg.QueryValueEx(key, "SteamPath")[0])
-        except OSError:
-            raise SystemExit("Steam not found in the registry; set CSGO_DIR to the CS:GO folder")
-    libraries = [steam]
-    try:
-        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8") as f:
-            libraries += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', f.read())]
-    except OSError:
-        pass  # only the main library
-    for library in libraries:
-        game = os.path.join(library, "steamapps", "common", "Counter-Strike Global Offensive")
-        if os.path.isfile(os.path.join(game, "csgo", "pak01_dir.vpk")):
-            return game
-    raise SystemExit("CS:GO not found in: " + ", ".join(libraries) + "; set CSGO_DIR to its folder")
-
 
 # The CS:GO folder (the tools in this folder import it); set CSGO_DIR to override.
-CSGO = find_csgo()
+CSGO = os.environ.get("CSGO_DIR", r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive")
 MASK = re.compile(r"^materials/models/weapons/customization/(glove_[^/]+)/((?:material_mask|glove_\w+_id)\w*)\.vtf$")
 DXT5 = 15
 # Alpha 16/16 (region 1), every index 0; colour endpoints 0/0 (black: one surface detail everywhere).

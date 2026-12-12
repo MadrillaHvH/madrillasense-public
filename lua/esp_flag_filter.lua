@@ -1,5 +1,5 @@
 -- Pick which of skeet's built-in ESP flags draw (VISUALS > Player ESP > Flags must stay on: it is the master switch and
--- also gates Lua flags).
+-- also gates Lua flags). Bits from docs/skeet_esp_flags_re.md.
 if not (skeetsdk and skeetsdk.esp_flag_mask) then
     return print("esp flag filter: needs a madrillasense build with skeetsdk.esp_flag_mask")
 end

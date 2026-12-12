@@ -1,0 +1,5 @@
+*.bin
+*.exe
+*.obj
+dims.txt
+*_check.png
