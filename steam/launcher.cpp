@@ -45,23 +45,159 @@ void Launcher::CreateFonts() {
 	state.font = MakeFont(12, FW_NORMAL);
 	state.bold = MakeFont(12, FW_BOLD);
 	state.logo = MakeFont(18, FW_BOLD);
+	LayoutChangelog();
+}
+
+std::wstring Launcher::StripMarkdown(const std::wstring& text) {
+	const std::wstring plain = std::regex_replace(text, std::wregex(_(L"\\[([^\\]]*)\\]\\([^)]*\\)")), std::wstring(_(L"$1")));
+	return std::regex_replace(plain, std::wregex(_(L"\\*\\*|`")), std::wstring());
+}
+
+void Launcher::AddBlock(const std::wstring& text, bool bold, COLORREF color, int gap) {
+	if (!text.empty()) {
+		state.changelog.push_back({ StripMarkdown(text), bold, color, gap });
+	}
+}
+
+void Launcher::LoadChangelog() {
+	const HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(CHANGELOG_RESOURCE), MAKEINTRESOURCEW(10));
+	const HGLOBAL data = resource ? LoadResource(nullptr, resource) : nullptr;
+	if (data == nullptr)
+		return;
+
+	const auto* bytes = static_cast<const char*>(LockResource(data));
+	const int size = static_cast<int>(SizeofResource(nullptr, resource));
+	std::wstring text(MultiByteToWideChar(CP_UTF8, 0, bytes, size, nullptr, 0), {});
+	MultiByteToWideChar(CP_UTF8, 0, bytes, size, text.data(), static_cast<int>(text.size()));
+
+	const std::wregex entry(_(L"- \\*\\*(.+?)\\*\\*( \\[[^\\]]*\\])?[:.]? ?(.*)"));
+	std::wistringstream lines(text);
+	for (std::wstring line; std::getline(lines, line);) {
+		if (line.ends_with(_(L"\r"))) {
+			line.pop_back();
+		}
+		std::wsmatch match;
+		if (line.starts_with(_(L"# "))) {
+			state.changelogTitle = line.substr(2);
+		} else if (line.starts_with(_(L"## "))) {
+			AddBlock(line.substr(3), true, ACCENT, 18);
+		} else if (line.starts_with(_(L"### "))) {
+			AddBlock(line.substr(4), true, WARNING, 14);
+		} else if (std::regex_match(line, match, entry)) {
+			AddBlock(match[1].str() + match[2].str(), true, TEXT, 9);
+			AddBlock(match[3].str(), false, MUTED, 2);
+		} else {
+			AddBlock(line, false, TEXT, 9);
+		}
+	}
+}
+
+void Launcher::LayoutChangelog() {
+	const HDC dc = CreateCompatibleDC(nullptr);
+	const int saved = SaveDC(dc);
+	const RECT view = ChangelogView();
+	int top = 0;
+	for (Block_t& block : state.changelog) {
+		SelectObject(dc, block.bold ? state.bold : state.font);
+		RECT rect{ 0, 0, view.right - view.left, 0 };
+		DrawTextW(dc, block.text.c_str(), -1, &rect, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+		block.top = top == 0 ? 0 : top + Scale(block.gap);
+		block.height = rect.bottom;
+		top = block.top + block.height;
+	}
+	state.changelogHeight = top;
+	RestoreDC(dc, saved);
+	DeleteDC(dc);
+	ScrollTo(state.scroll);
+}
+
+RECT Launcher::ScrollThumb() {
+	const RECT track = ButtonRect(BUTTON::SCROLLBAR);
+	const RECT view = ChangelogView();
+	const int length = track.bottom - track.top;
+	const int visible = view.bottom - view.top;
+	const int range = state.changelogHeight - visible;
+	if (range <= 0)
+		return track;
+	const int size = std::max(Scale(24), MulDiv(length, visible, state.changelogHeight));
+	const int top = track.top + MulDiv(length - size, state.scroll, range);
+	return { track.left, top, track.right, top + size };
+}
+
+void Launcher::ScrollTo(int position) {
+	const RECT view = ChangelogView();
+	state.scroll = std::clamp(position, 0, std::max(0, state.changelogHeight - static_cast<int>(view.bottom - view.top)));
+}
+
+void Launcher::ScrollToMouse(int y) {
+	const RECT track = ButtonRect(BUTTON::SCROLLBAR);
+	const RECT view = ChangelogView();
+	const RECT thumb = ScrollThumb();
+	const int size = thumb.bottom - thumb.top;
+	const int travel = track.bottom - track.top - size;
+	if (travel > 0) {
+		ScrollTo(MulDiv(y - track.top - size / 2, state.changelogHeight - (view.bottom - view.top), travel));
+	}
+}
+
+void Launcher::ShowChangelog(bool open) {
+	state.changelogOpen = open;
+	SetWindowPos(state.window, nullptr, 0, 0, Scale(WIDTH), Height(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void Launcher::Key(WPARAM key) {
+	if (!state.changelogOpen) {
+		if (key == VK_RETURN || key == VK_SPACE) {
+			Click(BUTTON::LAUNCH);
+		}
+		return;
+	}
+	const RECT view = ChangelogView();
+	const int page = view.bottom - view.top;
+	switch (key) {
+	case VK_UP:
+		ScrollTo(state.scroll - Scale(SCROLL_STEP));
+		break;
+	case VK_DOWN:
+		ScrollTo(state.scroll + Scale(SCROLL_STEP));
+		break;
+	case VK_PRIOR:
+		ScrollTo(state.scroll - page);
+		break;
+	case VK_NEXT:
+		ScrollTo(state.scroll + page);
+		break;
+	case VK_HOME:
+		ScrollTo(0);
+		break;
+	case VK_END:
+		ScrollTo(state.changelogHeight);
+		break;
+	}
 }
 
 RECT Launcher::ButtonRect(BUTTON button) {
 	switch (button) {
 	case BUTTON::LAUNCH:
-		return Box(Scale(40), Scale(162), Scale(WIDTH - 80), Scale(32));
+		return Box(Scale(40), Scale(190), Scale(WIDTH - 80), Scale(32));
 	case BUTTON::MINIMIZE:
 		return Box(Scale(WIDTH - 62), Scale(14), Scale(24), Scale(24));
 	case BUTTON::CLOSE:
 		return Box(Scale(WIDTH - 38), Scale(14), Scale(24), Scale(24));
+	case BUTTON::HOME_TAB:
+		return Box(Scale(24), Scale(52), Scale(64), Scale(24));
+	case BUTTON::CHANGELOG_TAB:
+		return Box(Scale(96), Scale(52), Scale(96), Scale(24));
+	case BUTTON::SCROLLBAR:
+		return Box(Scale(WIDTH - 42), Scale(106), Scale(10), Scale(CHANGELOG_HEIGHT - 140));
 	default:
 		return {};
 	}
 }
 
 Launcher::BUTTON Launcher::ButtonAt(POINT point) {
-	for (const BUTTON button : { BUTTON::LAUNCH, BUTTON::MINIMIZE, BUTTON::CLOSE }) {
+	const BUTTON content = state.changelogOpen ? BUTTON::SCROLLBAR : BUTTON::LAUNCH;
+	for (const BUTTON button : { content, BUTTON::MINIMIZE, BUTTON::CLOSE, BUTTON::HOME_TAB, BUTTON::CHANGELOG_TAB }) {
 		const RECT rect = ButtonRect(button);
 		if (PtInRect(&rect, point)) {
 			return button;
@@ -109,7 +245,7 @@ int Launcher::Text(HDC dc, const std::wstring& text, RECT rect, HFONT font, COLO
 }
 
 void Launcher::DrawFrame(HDC dc) {
-	RECT rect = Box(0, 0, Scale(WIDTH), Scale(HEIGHT));
+	RECT rect = Box(0, 0, Scale(WIDTH), Height());
 	for (const COLORREF color : { OUTLINE, EDGE, FRAME, FRAME, FRAME, EDGE }) {
 		Fill(dc, rect, color);
 		InflateRect(&rect, -1, -1);
@@ -200,10 +336,58 @@ void Launcher::DrawLaunch(HDC dc) {
 	Text(dc, label, rect, state.bold, ready ? Mix(TEXT, RGB(255, 255, 255), state.hover) : RGB(110, 110, 110), DT_CENTER);
 }
 
+void Launcher::DrawTabs(HDC dc) {
+	for (const BUTTON button : { BUTTON::HOME_TAB, BUTTON::CHANGELOG_TAB }) {
+		const bool active = state.changelogOpen == (button == BUTTON::CHANGELOG_TAB);
+		const RECT rect = ButtonRect(button);
+		const std::wstring label = button == BUTTON::HOME_TAB ? std::wstring(_(L"Launch")) : std::wstring(_(L"Changelogs"));
+		Text(dc, label, rect, state.bold, active || state.hovered == button ? TEXT : MUTED, DT_CENTER);
+		if (active) {
+			Fill(dc, { rect.left, rect.bottom - Scale(2), rect.right, rect.bottom }, ACCENT);
+		}
+	}
+}
+
+void Launcher::DrawChangelog(HDC dc) {
+	const RECT group = Box(Scale(24), Scale(94), Scale(WIDTH - 48), Scale(CHANGELOG_HEIGHT - 118));
+	DrawGroup(dc, group, state.changelogTitle);
+
+	const RECT view = ChangelogView();
+	const int saved = SaveDC(dc);
+	IntersectClipRect(dc, view.left, view.top, view.right, view.bottom);
+	SetBkMode(dc, TRANSPARENT);
+	for (const Block_t& block : state.changelog) {
+		const int top = view.top + block.top - state.scroll;
+		if (top + block.height < view.top)
+			continue;
+		if (top > view.bottom)
+			break;
+		SelectObject(dc, block.bold ? state.bold : state.font);
+		SetTextColor(dc, block.color);
+		RECT rect{ view.left, top, view.right, top + block.height };
+		DrawTextW(dc, block.text.c_str(), -1, &rect, DT_WORDBREAK | DT_NOPREFIX);
+	}
+	RestoreDC(dc, saved);
+
+	Fill(dc, ButtonRect(BUTTON::SCROLLBAR), OUTLINE);
+	RECT thumb = ScrollThumb();
+	InflateRect(&thumb, -1, -1);
+	Fill(dc, thumb, state.pressed == BUTTON::SCROLLBAR || state.hovered == BUTTON::SCROLLBAR ? RGB(90, 90, 90) : RGB(65, 65, 65));
+}
+
 void Launcher::Draw(HDC dc) {
 	DrawFrame(dc);
 	DrawLogo(dc);
-	const RECT group = Box(Scale(24), Scale(66), Scale(WIDTH - 48), Scale(HEIGHT - 90));
+	DrawTabs(dc);
+	if (state.changelogOpen) {
+		DrawChangelog(dc);
+	} else {
+		DrawHome(dc);
+	}
+}
+
+void Launcher::DrawHome(HDC dc) {
+	const RECT group = Box(Scale(24), Scale(94), Scale(WIDTH - 48), Scale(HEIGHT - 118));
 	DrawGroup(dc, group, _(L"Counter-Strike: Global Offensive"));
 
 	std::wstring label = _(L"Not running");
@@ -223,13 +407,13 @@ void Launcher::Draw(HDC dc) {
 		color = WARNING;
 	}
 
-	const RECT first = Box(Scale(40), Scale(84), Scale(WIDTH - 80), Scale(20));
-	const RECT second = Box(Scale(40), Scale(106), Scale(WIDTH - 80), Scale(20));
+	const RECT first = Box(Scale(40), Scale(112), Scale(WIDTH - 80), Scale(20));
+	const RECT second = Box(Scale(40), Scale(134), Scale(WIDTH - 80), Scale(20));
 	const int width = Text(dc, _(L"Status"), first, state.font, TEXT, DT_LEFT);
 	Text(dc, label, { first.left + width + Scale(12), first.top, first.right, first.bottom }, state.font, color, DT_RIGHT);
 	Text(dc, _(L"Build"), second, state.font, TEXT, DT_LEFT);
 	Text(dc, state.buildDate, second, state.font, MUTED, DT_RIGHT);
-	DrawProgress(dc, Box(Scale(40), Scale(138), Scale(WIDTH - 80), Scale(8)));
+	DrawProgress(dc, Box(Scale(40), Scale(166), Scale(WIDTH - 80), Scale(8)));
 	DrawLaunch(dc);
 }
 
@@ -237,11 +421,11 @@ void Launcher::Paint() {
 	PAINTSTRUCT paint{};
 	const HDC target = BeginPaint(state.window, &paint);
 	const HDC dc = CreateCompatibleDC(target);
-	const HBITMAP bitmap = CreateCompatibleBitmap(target, Scale(WIDTH), Scale(HEIGHT));
+	const HBITMAP bitmap = CreateCompatibleBitmap(target, Scale(WIDTH), Height());
 	const int saved = SaveDC(dc);
 	SelectObject(dc, bitmap);
 	Draw(dc);
-	BitBlt(target, 0, 0, Scale(WIDTH), Scale(HEIGHT), dc, 0, 0, SRCCOPY);
+	BitBlt(target, 0, 0, Scale(WIDTH), Height(), dc, 0, 0, SRCCOPY);
 	RestoreDC(dc, saved);
 	DeleteObject(bitmap);
 	DeleteDC(dc);
@@ -265,6 +449,8 @@ void Launcher::Click(BUTTON button) {
 		DestroyWindow(state.window);
 	} else if (button == BUTTON::MINIMIZE) {
 		ShowWindow(state.window, SW_MINIMIZE);
+	} else if (button == BUTTON::HOME_TAB || button == BUTTON::CHANGELOG_TAB) {
+		ShowChangelog(button == BUTTON::CHANGELOG_TAB);
 	} else if (button == BUTTON::LAUNCH && CanLaunch()) {
 		state.startedAt = GetTickCount64();
 		Injector::StartGame();
@@ -291,11 +477,14 @@ LRESULT CALLBACK Launcher::WindowProc(HWND window, UINT message, WPARAM wide, LP
 		const auto* area = reinterpret_cast<const RECT*>(param);
 		state.dpi = HIWORD(wide);
 		CreateFonts();
-		SetWindowPos(window, nullptr, area->left, area->top, Scale(WIDTH), Scale(HEIGHT), SWP_NOZORDER | SWP_NOACTIVATE);
+		SetWindowPos(window, nullptr, area->left, area->top, Scale(WIDTH), Height(), SWP_NOZORDER | SWP_NOACTIVATE);
 		return 0;
 	}
 	case WM_MOUSEMOVE: {
 		state.hovered = ButtonAt(point);
+		if (state.pressed == BUTTON::SCROLLBAR) {
+			ScrollToMouse(point.y);
+		}
 		TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, window, 0 };
 		TrackMouseEvent(&track);
 		return 0;
@@ -311,6 +500,9 @@ LRESULT CALLBACK Launcher::WindowProc(HWND window, UINT message, WPARAM wide, LP
 		} else {
 			SetCapture(window);
 		}
+		if (state.pressed == BUTTON::SCROLLBAR) {
+			ScrollToMouse(point.y);
+		}
 		return 0;
 	case WM_LBUTTONUP: {
 		const BUTTON pressed = state.pressed;
@@ -322,8 +514,11 @@ LRESULT CALLBACK Launcher::WindowProc(HWND window, UINT message, WPARAM wide, LP
 		return 0;
 	}
 	case WM_KEYDOWN:
-		if (wide == VK_RETURN || wide == VK_SPACE) {
-			Click(BUTTON::LAUNCH);
+		Key(wide);
+		return 0;
+	case WM_MOUSEWHEEL:
+		if (state.changelogOpen) {
+			ScrollTo(state.scroll - MulDiv(GET_WHEEL_DELTA_WPARAM(wide), Scale(SCROLL_STEP), WHEEL_DELTA));
 		}
 		return 0;
 	case WM_DESTROY:
@@ -339,6 +534,7 @@ int Launcher::Run() {
 	state.dpi = GetDpiForSystem();
 	state.pattern = MakePattern();
 	state.buildDate = BuildDate();
+	LoadChangelog();
 	CreateFonts();
 
 	WNDCLASSEXW windowClass{ sizeof(windowClass) };

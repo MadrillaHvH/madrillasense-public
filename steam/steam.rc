@@ -1,2 +1,3 @@
 // skeet.dll is found through the resource include path ($(OutDir), see steam.vcxproj).
 1 RCDATA "skeet.dll"
+2 RCDATA "../docs/CHANGELOG.md"

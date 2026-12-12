@@ -3,14 +3,20 @@
 #include <Windows.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <regex>
+#include <sstream>
 #include <string>
+#include <vector>
 #include "../skeet/skCrypter.h"
 #include "steam.hpp"
 
 namespace Launcher {
 	inline const auto& WINDOW_CLASS = _(L"madrillasense_launcher");
 	constexpr int WIDTH = 400;
-	constexpr int HEIGHT = 236;
+	constexpr int HEIGHT = 264;
+	constexpr int CHANGELOG_HEIGHT = 520;
+	constexpr int CHANGELOG_RESOURCE = 2;
+	constexpr int SCROLL_STEP = 48;
 	constexpr UINT FRAME_MS = 15;
 	constexpr ULONGLONG START_TIMEOUT = 60000;
 	constexpr float FADE_SPEED = 0.12f;
@@ -35,6 +41,18 @@ namespace Launcher {
 		LAUNCH,
 		MINIMIZE,
 		CLOSE,
+		HOME_TAB,
+		CHANGELOG_TAB,
+		SCROLLBAR,
+	};
+
+	struct Block_t {
+		std::wstring text;
+		bool bold = false;
+		COLORREF color = TEXT;
+		int gap = 0;
+		int top = 0;
+		int height = 0;
 	};
 
 	struct State_t {
@@ -50,6 +68,11 @@ namespace Launcher {
 		float progress = 0.f;
 		ULONGLONG startedAt = 0;
 		std::wstring buildDate;
+		bool changelogOpen = false;
+		std::wstring changelogTitle;
+		std::vector<Block_t> changelog;
+		int changelogHeight = 0;
+		int scroll = 0;
 	};
 
 	inline State_t state;
@@ -60,6 +83,14 @@ namespace Launcher {
 
 	__forceinline RECT Box(int x, int y, int width, int height) {
 		return { x, y, x + width, y + height };
+	}
+
+	__forceinline int Height() {
+		return Scale(state.changelogOpen ? CHANGELOG_HEIGHT : HEIGHT);
+	}
+
+	__forceinline RECT ChangelogView() {
+		return Box(Scale(40), Scale(110), Scale(WIDTH - 96), Scale(CHANGELOG_HEIGHT - 148));
 	}
 
 	__forceinline COLORREF Mix(COLORREF from, COLORREF to, float amount) {
@@ -76,6 +107,15 @@ namespace Launcher {
 	HBRUSH MakePattern();
 	HFONT MakeFont(int size, int weight);
 	void CreateFonts();
+	std::wstring StripMarkdown(const std::wstring& text);
+	void AddBlock(const std::wstring& text, bool bold, COLORREF color, int gap);
+	void LoadChangelog();
+	void LayoutChangelog();
+	RECT ScrollThumb();
+	void ScrollTo(int position);
+	void ScrollToMouse(int y);
+	void ShowChangelog(bool open);
+	void Key(WPARAM key);
 	RECT ButtonRect(BUTTON button);
 	BUTTON ButtonAt(POINT point);
 	bool Starting();
@@ -88,6 +128,9 @@ namespace Launcher {
 	void DrawGroup(HDC dc, const RECT& rect, const std::wstring& title);
 	void DrawProgress(HDC dc, const RECT& rect);
 	void DrawLaunch(HDC dc);
+	void DrawTabs(HDC dc);
+	void DrawHome(HDC dc);
+	void DrawChangelog(HDC dc);
 	void Draw(HDC dc);
 	void Paint();
 	void Animate();
